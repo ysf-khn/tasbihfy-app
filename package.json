@@ -47,6 +47,7 @@
     "eslint": "^9.39.5",
     "eslint-config-expo": "^57.0.2",
     "expo-mcp": "~0.2.1",
+    "sharp": "^0.35.4",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -60,7 +61,8 @@
     "data:fixtures": "node data/pipeline/fixtures.ts",
     "data:inspect": "node data/pipeline/inspect.ts",
     "data:build": "node data/pipeline/build.ts",
-    "data:verify": "node data/pipeline/verify.ts"
+    "data:verify": "node data/pipeline/verify.ts",
+    "icons": "node scripts/generate-icons.mjs"
   },
   "private": true
 }

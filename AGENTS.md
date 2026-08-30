@@ -102,11 +102,23 @@ QuranWBW", which is why the file is named for what it is rather than what it cal
 KFGQPC Hafs is free to use, copy and distribute but must not be modified or sold; its EULA belongs
 on the credits screen.
 
-## Placeholder assets
+## App icon
 
-`assets/images/icon.png`, `assets/expo.icon/`, and `assets/images/splash-icon.png` are still the
-Expo template's artwork. Spec §5.3 wants the app icon, splash, and notification icon all built from
-the star-8 mark on evergreen. Replace before any build leaves the machine.
+Generated from `tasbihfy_logo.jpeg` by `npm run icons` (`scripts/generate-icons.mjs`) — edit the
+logo and re-run rather than hand-editing the PNGs.
+
+iOS gets the full-bleed artwork, since its rounded-rectangle mask keeps almost everything. Android
+composites two layers and may crop them to a **circle**, where only the central 66% of the canvas is
+guaranteed; the logo's mark reaches 114% of the half-canvas, so shipping the artwork as an Android
+layer would clip the T. The script therefore lifts the mark off its ground by luminance, drops the
+sparkles via connected-component area, and insets it until its measured silhouette radius equals the
+safe radius exactly. Adaptive background is a flat `#5a8f92` sampled from the logo's ground.
+
+Note the logo's teal is not the app's emerald (spec §5.1). `primaryColor` is still the spec's
+`#0d5c47`, so the icon reads cooler than the interior.
+
+**Still placeholder**: `assets/images/splash-icon.png` is Expo template artwork. Spec §5.3 wants the
+splash and notification icon built from the star-8 mark on evergreen.
 
 ## Checks
 

@@ -59,7 +59,7 @@ The IndoPak face is genuinely Nastaleeq, as this section requires: 2.11 em natur
 1. Nothing reads `quran.db` yet. Metro treats `.db` as an asset and the database is built, so the runtime open/query layer is the next piece of work.
 2. `assets/db/quran.db` is 38.8 MB and not yet committed. 4.1 wants pipeline outputs versioned — decide git-lfs before the first commit, because converting later means rewriting history.
 3. Navigation structure (6.1) — **unconfirmed**, see below.
-4. App icon, splash, and notification icon are still Expo template artwork; all three need the star-8 mark on evergreen (5.3).
+4. Splash and notification icon are still Expo template artwork and need the star-8 mark on evergreen (5.3). The **app icon** is now generated from the Tasbihfy logo by `npm run icons` — note its teal is not the emerald of 5.1, so the icon reads cooler than the app interior.
 5. Per-ayah mushaf page numbers need QUL's mushaf-layout resource, which 4.3 scopes to the v2 page-mode pack.
 
 ---

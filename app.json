@@ -10,20 +10,20 @@
     "icon": "./assets/images/icon.png",
     "ios": {
       "bundleIdentifier": "com.tasbihfy.app",
-      "icon": "./assets/expo.icon",
       "config": {
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "UIBackgroundModes": ["audio"]
+        "UIBackgroundModes": [
+          "audio"
+        ]
       }
     },
     "android": {
       "package": "com.tasbihfy.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0d5c47",
+        "backgroundColor": "#5a8f92",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
