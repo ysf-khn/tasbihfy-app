@@ -61,6 +61,7 @@ The IndoPak face is genuinely Nastaleeq, as this section requires: 2.11 em natur
 3. Navigation structure (6.1) — **unconfirmed**, see below.
 4. Splash and notification icon are still Expo template artwork and need the star-8 mark on evergreen (5.3). The **app icon** is now generated from the Tasbihfy logo by `npm run icons` — note its teal is not the emerald of 5.1, so the icon reads cooler than the app interior.
 5. Per-ayah mushaf page numbers need QUL's mushaf-layout resource, which 4.3 scopes to the v2 page-mode pack.
+6. **`app.json` declares `UIBackgroundModes: ["audio"]` while no audio exists yet** — an automatic Apple rejection under Guideline 2.5.4 if submitted before M4. Harmless during development, but see 11.1.
 
 ---
 
@@ -409,5 +410,61 @@ Two independent layers; both on by default where possible.
 5. **M5 — Prayer**: adhan-lib calculation, notifications/adhan, qibla, tracker, monthly view.
 6. **M6 — Content library**: duas, adhkar sessions, 99 names, nightly recitations.
 7. **M7 — Backups, sync, polish**: snapshots, export/import, Better Auth sync, settings, storage manager, accessibility pass, airplane-mode gate.
-8. **M8 — Launch**: store assets, quick actions, deep links; widgets in the first post-launch update.
+8. **M8 — Launch**: store assets, quick actions, deep links; widgets in the first post-launch update. Work through section 11 before submitting — and note that Play's closed-testing requirement adds **3+ weeks of calendar time** that has to start during M7, not at the end of M8.
 9. **Post-launch**: voice search (6.10 phase 1), Android Auto / CarPlay, Live Activities, mushaf page mode, then follow-along and memorization mode.
+
+---
+
+## 11. Store review — known traps
+
+Researched August 2026. Both stores change policy often; re-check the primary sources in 11.6 before each submission cycle. Everything below is written against _this_ app's configuration, not as a generic checklist.
+
+### 11.1 Already latent in the repo — fix before any submission
+
+- **`UIBackgroundModes: ["audio"]` is declared in `app.json` but no audio ships yet.** This is an automatic rejection under Guideline 2.5.4: the reviewer opens the app, backgrounds it, hears nothing, and rejects. The declaration is only valid once the Listen player (6.9) genuinely plays in the background. **Either ship M4 before the first submission, or strip the key from `app.json` until then.**
+- **`expo-location` is configured with a when-in-use string only. Keep it that way.** Background location triggers Play's prominent-disclosure flow and a separate review with a demo video. Prayer times need one foreground fix (6.5); nothing here requires background location, and adding it would be a large, self-inflicted review cost.
+
+### 11.2 Apple
+
+- **Guideline 4.3 (spam / duplicate) is our single highest risk.** Quran apps are a crowded category, and Apple rejects entries that read as another instance of an existing concept. The defence is the product itself — fully offline including all four scripts, on-device prayer calculation, the Listen surface, the dhikr counter — and store metadata that leads with those rather than with "Quran app". Never ship near-identical variants under separate bundle IDs.
+- **Guideline 2.1 (completeness).** More rejections come from this than from any policy clause. The reviewer must reach core value within a minute or two. Guest-first (principle 3) already helps: there is no login wall and no demo account to go stale. What matters is that a cold launch on a clean device reaches a working counter and a readable surah with no network.
+- **iPad rendering, despite tablets being a non-goal (section 2).** Apple rejects apps whose layout breaks on iPad even when iPhone is the target. "Don't break on tablets" is therefore a release gate, not an aspiration — check the reader, counter and player at iPad width before submitting.
+- **Privacy manifest (`PrivacyInfo.xcprivacy`), required since May 2024.** Declare the union of required-reason APIs used by the app _and_ its dependencies via `ios.privacyManifests` in the app config. Our stack touches several: MMKV and anything using `AsyncStorage` hit `UserDefaults`; `expo-file-system` and `expo-sqlite` hit `FileTimestamp` and `DiskSpace`. A missing category surfaces as `ITMS-91056` at upload, before review even starts.
+- **Account deletion, Guideline 5.1.1(v).** The moment optional accounts land (7.3), in-app account deletion becomes mandatory — deactivation is explicitly not sufficient. Build it in the same milestone as sync, never after.
+- **Sign in with Apple.** Only required if third-party social login is offered. Better Auth with email is fine on its own; adding Google or Facebook login obliges us to offer Sign in with Apple alongside it.
+- **EAS Update and Guideline 2.5.2.** Over-the-air updates may fix bugs and ship content, but must not change the app's primary purpose or introduce features that were never reviewed.
+- **Encryption compliance.** `ios.config.usesNonExemptEncryption: false` is already set and is correct for HTTPS-only traffic. It stops being correct if SQLCipher is ever enabled on `expo-sqlite`.
+- **Notifications may not be used for advertising.** Prayer and dhikr reminders are fine; nothing promotional.
+
+### 11.3 Google Play
+
+- **The 12-tester rule gates the launch timeline, not just the build.** Personal developer accounts created after 13 November 2023 must run a closed test with **at least 12 testers opted in for 14 continuous days** before applying for production access; approval then takes up to about 7 days, and Google now checks that those testers actually used the app. Organisation accounts are exempt. **This is 3+ weeks of calendar time that M8 has to budget for** — start the closed test while polish is still in progress.
+- **Exact alarms for prayer notifications.** `USE_EXACT_ALARM` is restricted to alarm-clock and calendar-class apps; a prayer-times app has a plausible claim, but it is a reviewer's judgement call and misuse is a documented rejection. Prefer the user-grantable `SCHEDULE_EXACT_ALARM`, and design the scheduler so that losing exact alarms degrades to a slightly less precise notification rather than breaking the feature.
+- **Foreground service types (Android 14+).** Background audio requires `FOREGROUND_SERVICE_MEDIA_PLAYBACK` plus `foregroundServiceType="mediaPlayback"` in the manifest **and** a declaration in Play Console under Policy → App content, with a description and a demo video. Missing the Console half is a rejection even when the manifest is correct.
+- **Target API level.** New apps must target API 36 (Android 16) from 31 August 2026.
+- **The Data safety form must match runtime behaviour.** Google scans binaries and rejects on disagreement, and location is the most commonly mismatched category. Our declaration is unusually simple and worth keeping that way: no third-party analytics (section 9), and location never leaves the device except the one manual-city geocode — which must still be declared.
+- **App bundle size.** Play caps the base download at 200 MB. The 120 MB base-install target (4.2) fits, but that headroom is exactly why tafsirs and audio are downloadable packs (4.3) rather than bundled; moving any of them into the binary would break submission.
+
+### 11.4 Both stores
+
+- **A working support URL and a privacy policy URL.** A broken support URL is among the most common rejections and the cheapest to avoid. Both must be live before the first submission.
+- **Store privacy disclosures must agree with the privacy manifest and with what the app actually does.** Apple triangulates all three and rejects on any disagreement; Google scans for the same thing.
+- **Content rating questionnaires** on both stores, answered consistently.
+- **Reviewer notes.** Both reviews go faster with a short note explaining that the app is offline-first and needs no account, why location is requested (on-device prayer calculation, a single foreground fix), and why notifications are requested (prayer times the user opts into).
+- **Attribution.** QUL resources and the bundled fonts carry attribution terms. The credits screen (4.1) satisfies them, and the `attributions` table in `quran.db` already carries the data.
+
+### 11.5 Release gate
+
+Run before every submission, alongside the airplane-mode gate in section 9:
+
+1. Cold launch on a wiped device in airplane mode, from install through to counting dhikr and reading a surah.
+2. iPad and a small phone (iPhone SE class) — nothing clipped, nothing unreachable.
+3. If `UIBackgroundModes: audio` is declared: background the app and confirm audio keeps playing.
+4. Every permission prompt appears in context, after an explainer, and never on first launch.
+5. Privacy manifest, App Privacy answers and Data safety form re-checked against the current dependency list.
+6. `npm run data:verify` passes, and the bundled database is the one intended to ship.
+
+### 11.6 Sources
+
+- Apple: [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/) · [Offering account deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/) · [Expo privacy manifests](https://docs.expo.dev/guides/apple-privacy/)
+- Google: [Testing requirements for new personal accounts](https://support.google.com/googleplay/android-developer/answer/14151465) · [Foreground service and full-screen intent requirements](https://support.google.com/googleplay/android-developer/answer/13392821) · [Data safety section](https://support.google.com/googleplay/android-developer/answer/10787469) · [Prominent disclosure and consent](https://support.google.com/googleplay/android-developer/answer/11150561) · [Android 14 foreground service types](https://developer.android.com/about/versions/14/changes/fgs-types-required)
