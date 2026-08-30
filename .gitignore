@@ -41,3 +41,10 @@ example
 # generated native folders
 /ios
 /android
+
+# QUL source downloads (large, fetched by hand — see data/README.md)
+data/sources/*
+!data/sources/.gitkeep
+
+# pipeline scratch
+.tmp/

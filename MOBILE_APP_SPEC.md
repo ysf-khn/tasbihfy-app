@@ -1,0 +1,413 @@
+# Tasbihfy Mobile — Product & Technical Spec
+
+Spec for the native mobile version of Tasbihfy. It is built as a **standalone Expo project** with no code dependency on the existing web app (tasbihfy.com), which stays a separate product on the web. The mobile app is a native build carrying over the same product and the same design language, improving on it wherever native capabilities allow.
+
+This document is self-contained. Every design token, geometry path, data source, and behavioral requirement needed to build the app is written out below — nothing here requires reading another codebase.
+
+Goal: the best Quran / tasbih / prayer app available — fully offline, fast, beautiful, and respectful of the user (no ads, no dark patterns, no account requirement).
+
+---
+
+## 0. Build status
+
+_Last updated 2026-08-31. Milestone detail lives in section 10; this is the short version._
+
+**In the repo now — M1 foundation, partially complete.**
+
+- Expo SDK 57 project on the New Architecture, TypeScript strict, expo-router. Dev build only (`npm run prebuild`), never Expo Go.
+- Full section-3 dependency set installed on SDK-compatible versions: Skia 2.6.2, expo-sqlite / audio / notifications / location / sensors / haptics / keep-awake / localization / sharing / file-system, MMKV 4 (with Nitro), `adhan`, react-native-view-shot.
+- Design system in `src/theme` — both palettes from 5.1 exactly, spacing/radii/lattice/ornament/motion tokens, the typography rules from 5.2, and a theme provider (system/light/dark) persisted to MMKV. `palette.ts` is the only file in the codebase permitted to contain raw hex.
+- The geometric identity from 5.3, drawn in Skia, in `src/components/geometry` — the rub el hizb tile tiled edge-to-edge into a single path, all five fade masks at their exact stop values, the star-8 badge with its inset-hairline variant, ornament divider, heading rule, and gold double-frame.
+- A design-foundation reference screen at `/` rendering every token, fade variant, badge, and type step, so the design language can be checked on device before features are built on it.
+- `app.json` configured: bundle IDs, evergreen brand colour, light/dark splash, audio background mode, and the location / sensors / notifications plugins with their permission copy.
+- Checks green: `tsc --noEmit`, ESLint (flat config), and a full `expo export --platform android`.
+
+**Decisions taken during the build.**
+
+- **Web dependencies removed.** Web builds are a non-goal (section 2), so `react-native-web` and `react-dom` are not installed and there is no `web` script or config key.
+- **Fonts load at runtime** via `useFonts`, not the expo-font config plugin — the plugin derives iOS family names from the font file rather than the key you pass, which is not deterministic across platforms.
+- **Bricolage Grotesque and Amiri ship now**, both OFL, with their licences beside them in `assets/fonts`.
+
+**The data pipeline is built** (4.1–4.2). `data/` turns QUL exports into the single read-only `assets/db/quran.db` the app bundles; `data/README.md` carries the download checklist and the output schema.
+
+- QUL generates its download links in the browser, so source files are fetched by hand into `data/sources/`. `data/manifest.ts` records exactly which QUL resource each file is, which is what keeps the set reproducible. Files are identified by their table shape and name, with `mapping.json` as an explicit override.
+- Input schemas are taken from QUL's own exporters (`TarteelAI/quranic-universal-library`, `lib/exporter/*.rb`), not inferred.
+- Output tables: `chapters`, `verses` (the 6,236-ayah spine with juz/hizb/rub/manzil/ruku/sajdah), `verse_texts` per script, `words` / `word_texts` / `word_glosses`, `verse_transliterations`, `translation_sources` / `translations`, an FTS5 `verse_search`, plus `attributions` for the credits screen this section requires.
+- **Search folding lives in `src/quran/fold.ts` and is shared** by the build-time indexer and the runtime query. SQLite's own `remove_diacritics` does not fold Arabic, so harakat, tatweel, PUA ornaments, and alef/ya/ta-marbuta variants are normalised at build time; a query folded any differently silently misses.
+- Ayah text is copied verbatim — only the index stores a folded copy (rule 5 above).
+- `npm run data:fixtures` generates synthetic sources in QUL's exact export shapes so the pipeline can be exercised end-to-end without the downloads. Their Arabic is dhikr vocabulary, never Quran text.
+
+One deviation from 4.2, deliberate: the bundled corpus is **one** database rather than one per dataset. The split that matters is bundled-read-only versus the writable user DB; a single file avoids `ATTACH` on every reader query and keeps first-launch copying to one file. Downloadable packs stay separate, as in 4.3.
+
+**The database is built.** All 23 QUL resources are downloaded and `assets/db/quran.db` exists — **38.8 MB**, comfortably inside the ≤120 MB base-install target in 4.2.
+
+- 6,236 ayahs across all four scripts, 83,668 words per script, English word-by-word translation and transliteration, ayah transliteration, four translations (Saheeh International, Junagarhi, Diyanet, Kemenag), and complete juz / hizb / rub / manzil / ruku / sajdah coverage.
+- `npm run data:verify` gates every build: structural integrity, **font glyph coverage against the actual text**, and a search round-trip in all four script spellings. It passes.
+- Sample ayahs were cross-checked against canonical quran.com text (via the quran.ai MCP server) rather than from memory. All four scripts fold to the canonical wording.
+
+**Two defects were found and fixed during verification**, both worth recording because they would have been invisible until users complained:
+
+1. **Search missed the spelling people actually type.** The index was built from the Uthmani script alone, but folding deliberately does not rewrite rasm — Uthmani has ٱلصِّرَٰط where Imlaei and IndoPak have ٱلصِّرَاط. A search for الصراط returned **0 hits**; الصرط returned 6. The index now carries the distinct folded form from every script per ayah, so either spelling hits. Cost: 1.3 MB.
+2. **The Uthmani font cannot render the Imlaei script.** KFGQPC Hafs does not map U+0622 (آ), which the imlaei text uses 1,511 times across 1,286 ayahs — about a fifth of the Quran would have shown tofu. Imlaei now renders in Amiri, which was measured to cover it completely.
+
+**Fonts (5.2) now ship**: KFGQPC Hafs for uthmani and uthmani_simple, Amiri for imlaei and display Arabic, and the **IndoPak Nastaleeq** (QUL font/242, Hanafi waqf-lazmi variant) for indopak — the only face here that maps the PUA waqf signs, confirmed by measuring 9 unmapped PUA codepoints under Amiri. `hasIndopakFont` is `true`.
+
+The IndoPak face is genuinely Nastaleeq, as this section requires: 2.11 em natural line height against 1.76 em for both naskh faces, and a GPOS table four times the size of its GSUB — cursive positioning rather than ligature stacking. That is what `LINE_HEIGHT_NASTALEEQ` at 2.6 exists for. Its internal family name is "AlQuran IndoPak by QuranWBW", which is misleading, so the bundled file is named for what it is.
+
+**Known gaps, ordered by what blocks the most.**
+
+1. Nothing reads `quran.db` yet. Metro treats `.db` as an asset and the database is built, so the runtime open/query layer is the next piece of work.
+2. `assets/db/quran.db` is 38.8 MB and not yet committed. 4.1 wants pipeline outputs versioned — decide git-lfs before the first commit, because converting later means rewriting history.
+3. Navigation structure (6.1) — **unconfirmed**, see below.
+4. App icon, splash, and notification icon are still Expo template artwork; all three need the star-8 mark on evergreen (5.3).
+5. Per-ayah mushaf page numbers need QUL's mushaf-layout resource, which 4.3 scopes to the v2 page-mode pack.
+
+---
+
+## 1. Core principles
+
+1. **Offline is the default, not a fallback.** The entire Quran (all scripts), word-by-word data, core translations, all duas, adhkar, and 99 names ship inside the app. Prayer times are computed on-device. A user who installs the app and never goes online again loses nothing except audio downloads, extra translation packs, and account sync.
+2. **No network calls on the critical path.** Opening a surah, counting dhikr, or checking prayer times must never show a spinner that depends on a server.
+3. **Guest-first.** Everything works without an account — no sign-in wall anywhere. An account only adds cross-device sync.
+4. **Keep the Tasbihfy design language** (section 5). Emerald + gold on warm ivory, rub el hizb geometry, no gradients.
+5. **Data integrity.** Quran text comes only from verified sources (QUL / Quran Foundation datasets). Never generate, "fix," or transform ayah text in code.
+
+## 2. Non-goals (v1)
+
+- Tablet-optimized layouts (design mobile-first; don't break on tablets, don't optimize).
+- Watch apps.
+- Social features, comments, communities.
+- In-app tafsir _authoring_ or notes sync beyond bookmarks.
+- Web or desktop builds from this codebase — the existing web app continues to serve those users independently.
+
+---
+
+## 3. Tech stack
+
+| Concern                              | Choice                                                                        | Notes                                                                                                                       |
+| ------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Framework                            | Expo (latest SDK, New Architecture), TypeScript strict                        | Prebuild/CNG, not Expo Go — config plugins are needed for widgets, notification sounds, audio                               |
+| Navigation                           | expo-router                                                                   | Tab bar + stacks; deep links mirror web URLs (`tasbihfy.com/quran/al-fatihah` opens in app via Universal Links / App Links) |
+| Quran & content DB                   | expo-sqlite (bundled read-only DBs shipped as assets, copied on first launch) | One DB per dataset; see section 4                                                                                           |
+| User data DB                         | expo-sqlite (separate writable DB)                                            | Sessions, progress, bookmarks, prayer log — this is the file that gets backed up                                            |
+| Fast prefs                           | react-native-mmkv                                                             | Settings, last-read pointer, feature flags                                                                                  |
+| Animations                           | react-native-reanimated                                                       |                                                                                                                             |
+| Patterns, progress ring, star shapes | @shopify/react-native-skia                                                    | The geometric identity is drawn, not shipped as images (section 5.3)                                                        |
+| Audio                                | expo-audio                                                                    | Background playback, lock-screen controls, per-word highlight from timestamp data                                           |
+| Haptics                              | expo-haptics                                                                  |                                                                                                                             |
+| Notifications                        | expo-notifications (local, scheduled)                                         | Prayer times + daily reminder computed and scheduled on-device; push only as an optional extra later                        |
+| Location                             | expo-location                                                                 | One-shot fix for prayer times; no background tracking                                                                       |
+| Qibla compass                        | expo-sensors (magnetometer) + Location heading                                |                                                                                                                             |
+| Prayer calculation                   | `adhan` (npm, batoulapps)                                                     | Replaces the Aladhan API entirely — fully offline                                                                           |
+| Share cards                          | react-native-view-shot + expo-sharing                                         | Replaces html-to-image                                                                                                      |
+| Auth (optional sync)                 | Better Auth with `@better-auth/expo` client                                   | Points at the same backend that serves tasbihfy.com, so accounts are shared                                                 |
+| Builds & OTA                         | EAS Build + EAS Update                                                        |                                                                                                                             |
+| Widgets                              | react-native-android-widget (Android), expo-apple-targets + WidgetKit (iOS)   | Section 8                                                                                                                   |
+
+---
+
+## 4. Offline data architecture
+
+### 4.1 Source: QUL, not the API
+
+Rather than calling a content API at runtime, the app **bundles datasets from QUL** (Quranic Universal Library, qul.tarteel.ai) — the same organization's downloadable-data arm. QUL states its resources "are intended for you to download and package with your own project; no API is available," and offers SQLite/JSON downloads of scripts, translations, tafsirs, word-by-word data, segmented audio timestamps, mushaf page layouts, fonts, and metadata. Respect each resource's attribution/license terms and show them on an in-app credits screen.
+
+A repeatable **data pipeline script** (in the new repo, run at build time, checked-in outputs versioned) downloads QUL datasets and produces the bundled SQLite files. Never hand-edit these.
+
+### 4.2 Ships in the app binary
+
+| Dataset                                                                                                                                               | Approx. size    | Notes                                                                                                                                                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Quran text: `uthmani`, `uthmani_simple`, `imlaei`, `indopak`                                                                                          | ~3–4 MB each    | All four scripts ship. The default is picked from device region on first launch — IndoPak for the subcontinent (PK, IN, BD, LK, NP, AF), Uthmani everywhere else — and is changeable at any time                  |
+| Word-by-word translation + transliteration (English)                                                                                                  | ~10–15 MB       | Powers tap-a-word and audio word highlight                                                                                                                                                                        |
+| 3–5 bundled translations                                                                                                                              | ~2 MB each      | Saheeh International as the English default, plus the most-used translation per launch market (e.g. one Urdu, one Turkish, one Indonesian)                                                                        |
+| Metadata (surahs, juz, hizb, pages, sajdah), ayah transliteration                                                                                     | small           |                                                                                                                                                                                                                   |
+| Hisnul Muslim (~128 chapters / ~259 duas), 99 Names, adhkar sets, hadith-of-the-day pool                                                              | small           | Every dua carries Arabic, translation, and transliteration; chapters carry Arabic and English titles. Source from a public Hisnul Muslim dataset (e.g. sunnah.com/hisn) and normalize into SQLite in the pipeline |
+| Fonts: Uthmanic Hafs (KFGQPC), IndoPak Nastaleeq (waqf-lazim variant — see 5.2 for why this one is mandatory), Amiri or equivalent for display Arabic | ~5–15 MB        | From QUL's fonts section                                                                                                                                                                                          |
+| One reciter's audio                                                                                                                                   | **not bundled** | Even one full mushaf is 300 MB+; see 4.3                                                                                                                                                                          |
+
+Target: base install ≤ 120 MB. All-text-no-audio is what makes "the whole Quran in the app" viable.
+
+### 4.3 Downloadable packs (in-app download manager)
+
+- **Audio, per reciter**: chapter audio files + QUL segmented timestamps, downloadable per surah or "download all" per reciter, stored in app documents (excluded from cloud device backups — re-downloadable). Mishary Alafasy is the default reciter, with Husary and Abdul Basit as the other two first-class options. When online, audio also **streams with cache-as-you-play** (music-app behavior): playback starts immediately from the CDN, played files land in the cache, and explicit downloads are only needed for guaranteed offline listening. Segment timestamp data is small — bundle or fetch it with the reciter's metadata, not per download, so text sync works even in streaming mode.
+- **Additional translations**: the full 200+ catalog as small per-translation downloads, grouped by language with a search field. Multi-select — several translations can be shown stacked under each ayah.
+- **Tafsirs**: Ibn Kathir English as the default first pack; others downloadable. Tafsirs are big — never bundle.
+- **Mushaf page mode (v2)**: QUL mushaf layout data + glyph page fonts, as a pack, for a page-for-page Madani mushaf view. Big, so a pack, not bundled.
+
+Download manager requirements: per-item progress, pause/resume, retry, "Wi-Fi only" toggle, storage usage screen with per-pack delete.
+
+### 4.4 User data (writable DB)
+
+Local-first tables — the app writes here first and always, and sync is layered on top:
+
+- `dhikrs` (name, arabic, transliteration, target, favorite)
+- `dhikr_sessions` (dhikr id, count, started/completed timestamps)
+- `daily_progress` (per-dhikr per-day counts) and derived streaks
+- `prayer_log` (5 prayers/day, tap-to-mark, streak)
+- `quran_bookmarks`, `last_read` (surah + ayah)
+- `dua_favorites`
+- `settings_snapshot` (mirror of MMKV prefs, so a backup restores settings too)
+
+Every row carries `updated_at`. Merges are last-write-wins per row by timestamp comparison, never whole-table overwrites — this is what makes both restore-from-backup and optional account sync safe.
+
+---
+
+## 5. Design language
+
+This is the part of Tasbihfy to carry over exactly. The identity is: **emerald + gold on warm ivory, classical manuscript palette, rub el hizb (8-pointed star) geometry, flat colors, no gradients ever.**
+
+### 5.1 Palette
+
+These are the canonical values, given as sRGB hex (converted from the original OKLCH definitions). Keep the semantic _names_ below as the app's token vocabulary; components reference tokens, never raw hex.
+
+**Light ("warm ivory day")**
+
+| Token                            | Hex                                           | Use                                     |
+| -------------------------------- | --------------------------------------------- | --------------------------------------- |
+| base-100                         | `#f9f5ec`                                     | App background (warm ivory)             |
+| base-200                         | `#f3ecdf`                                     | Cards, raised surfaces                  |
+| base-300                         | `#e4dac5`                                     | Borders, skeletons                      |
+| base-content                     | `#142920`                                     | Body text (near-black evergreen)        |
+| primary                          | `#095b41`                                     | Emerald — buttons, active states, brand |
+| primary-content                  | `#f9f5ec`                                     | Text on primary                         |
+| secondary                        | `#bc913a`                                     | Gold — ornaments, dividers, accents     |
+| secondary-content                | `#2b1c00`                                     | Text on gold                            |
+| accent                           | `#285581`                                     | Deep blue — links, tertiary actions     |
+| neutral                          | `#193429`                                     | Dark panels (hero bands)                |
+| info / success / warning / error | `#386e99` / `#2a7449` / `#dca744` / `#a83630` | Status                                  |
+
+**Dark ("evergreen night")**
+
+| Token                                | Hex                                           |
+| ------------------------------------ | --------------------------------------------- |
+| base-100 / 200 / 300                 | `#12201b` / `#0d1915` / `#1c2d27`             |
+| base-content                         | `#e9e4d9`                                     |
+| primary / primary-content            | `#62b995` / `#071a13`                         |
+| secondary (gold) / secondary-content | `#d9b15b` / `#2a1d00`                         |
+| accent / accent-content              | `#84afdc` / `#0b1723`                         |
+| neutral                              | `#1e332b`                                     |
+| info / success / warning / error     | `#73abda` / `#6fb789` / `#e9b452` / `#e27368` |
+
+Light and dark themes, following system by default with a manual override. Android theme color / iOS accent: `#0d5c47`.
+
+### 5.2 Typography
+
+- **Latin**: Bricolage Grotesque for all UI text.
+- **Arabic (Quran)**: Uthmanic Hafs / Amiri-class naskh, line-height ~2.2, ligature features on.
+- **Arabic (IndoPak script)**: an IndoPak Nastaleeq font that includes the waqf-lazim marks. This is not interchangeable with a generic Arabic font: IndoPak text encodes its waqf signs and the end-of-ayah ornament in the Unicode Private Use Area (U+E000–U+E0FF), which Amiri, Noto Naskh, and Scheherazade all render as tofu boxes — only a real IndoPak font maps those glyphs. Nastaleeq slopes downward and needs extra leading (~2.6 line-height, ~2.4 on small screens). Verse-number badges sitting inside IndoPak text should stay in naskh; Nastaleeq numerals are too thin and too tall-lined to read at badge size.
+- User controls: Arabic size slider (5 steps, default large), translation size slider, naskh ↔ nastaliq preference for dua/adhkar text.
+
+**Built.** The scale, size steps, and line-height rules are in `src/theme/typography.ts`, and fonts register at runtime through `useFonts` rather than the expo-font config plugin (the plugin takes iOS family names from the font file, not from the key you pass, so it is not deterministic across platforms). Bricolage Grotesque ships in four weights. **Still to source from QUL, with licence review:** KFGQPC Uthmanic Hafs and the waqf-lazim IndoPak Nastaleeq. Until they land, Amiri is the Amiri-class naskh stand-in this section allows, `nastaleeq` aliases it, and the `hasIndopakFont` flag stays `false` so the IndoPak script option cannot be selected — Amiri renders IndoPak's PUA waqf marks as tofu, which would be worse than not offering the script.
+
+### 5.3 The geometric identity
+
+The signature element, and the thing that makes the app recognizable at a glance. Draw it with **Skia** rather than shipping raster assets, so it stays crisp at any density and can be tinted per surface at runtime.
+
+- **Rub el hizb lattice**: a single 16-vertex 8-pointed star (inner radius = 0.765 × outer) tiled edge-to-edge on an 80 px grid so stars touch tip-to-tip and the negative space forms the four-armed cross, with small diamonds at cross centers. Exact tile path (80×80 viewBox, stroke width 1.25, round joins, no fill):
+  `M80 40L68.3 51.7 68.3 68.3 51.7 68.3 40 80 28.3 68.3 11.7 68.3 11.7 51.7 0 40 11.7 28.3 11.7 11.7 28.3 11.7 40 0 51.7 11.7 68.3 11.7 68.3 28.3Z` plus corner diamonds `M0 8.3 8.3 0M71.7 0 80 8.3M80 71.7 71.7 80M8.3 80 0 71.7`.
+- Rendered at **opacity 0.16** (dense variant: 52 px tile at 0.13), in the panel's foreground color — gold on ivory, cream on evergreen — always behind content, never tinted to a fixed hex.
+- The lattice is a depth device, not a texture: it **fades away from wherever copy sits**. Four fade masks, applied as an alpha gradient multiplied into the pattern layer (values are exact):
+
+  | Variant    | Fade                                                                 | Use                                            |
+  | ---------- | -------------------------------------------------------------------- | ---------------------------------------------- |
+  | default    | radial, 125% × 125% at 100% 0%: opaque to 30%, transparent by 82%    | general panels; lattice strongest at top-right |
+  | fade-top   | linear top→bottom: opaque to 22%, transparent by 96%                 | wide bands with copy at both ends              |
+  | fade-edges | radial, 72% × 58% at 50% 46%: transparent at center → opaque at edge | centered stacks; lattice lives in the corners  |
+  | fade-left  | radial, 115% × 130% at 0% 0%: opaque to 28%, transparent by 84%      | copy left, calligraphy right                   |
+  | flat       | none                                                                 | panels with no copy over them                  |
+
+- **star-8 badge**: the same 8-point star as a clip shape for surah numbers, feature icons, and the app icon. Clip polygon (percent coords): `100,50 85.4,64.6 85.4,85.4 64.6,85.4 50,100 35.4,85.4 14.6,85.4 14.6,64.6 0,50 14.6,35.4 14.6,14.6 35.4,14.6 50,0 64.6,14.6 85.4,14.6 85.4,35.4`, with an inset hairline-outline variant.
+- **star-8 outline variant**: because a clip shape eats normal borders, the hairline rule is an inset copy of the same shape sitting under the content — inset 1 px, filled with 12% gold mixed into base-100.
+- **Ornament divider**: a horizontal gold rule at 45% opacity on each side of a centered 8 px diamond (a square rotated 45°), 12 px gap.
+- **Heading rule**: 40 × 2 px solid gold bar under a section heading, 10 px below the text, left-aligned or centered to match the heading.
+- **Gold frame**: card with a 1 px outer border at 45% gold plus a second 1 px hairline inset 5 px at 30% gold — the traditional double-frame. Use sparingly, on hero and share surfaces.
+- App icon, splash screen, and notification icon all build from the star-8 mark on evergreen.
+
+### 5.4 Rules
+
+- No gradients, anywhere, ever (the pattern fade masks are the only exception and they fade opacity, not color).
+- Semantic tokens only; no hardcoded hex in components.
+- Radii: 16 for cards/sheets, 8 for fields, pill for chips/counters.
+- Motion: subtle and physical (Reanimated springs); the counter tap, milestone moments, and audio-highlight are where motion budget goes. Respect the OS reduce-motion setting.
+- Touch targets ≥ 44 pt. The counter tap area is most of the screen.
+
+---
+
+## 6. Feature spec
+
+Each module lists its required behavior, then the native upgrades that go beyond what a web build can do.
+
+### 6.1 Tab structure — UNCONFIRMED
+
+> **This section is a proposal, not a decision.** Nothing in the codebase assumes a final navigation shape, and nothing should until this heading changes. The root layout is deliberately a plain stack with a single route. Working notes and the open questions live in `NAVIGATION.md`; that file and this section get resolved together.
+
+Proposed bottom tabs: **Home · Quran · Counter · Prayer · More** (counter center, largest target). Tabs stay fixed — no scroll-away behavior.
+
+A **persistent mini-player bar** sits just above the tab bar whenever Quran audio is active (playing or paused) — reciter thumbnail, surah name, play/pause, tap to expand into the full player (section 6.9). It survives navigation everywhere except inside the reader for the surah currently playing, where the reader's own controls take over.
+
+Open, to settle as the app takes shape: five tabs or fewer; whether Listen (6.9) is its own tab or stays inside Quran; whether the counter earns the center slot or Home does; and native tabs versus the JS `<Tabs>` navigator — the mini-player bar composes more easily above the latter.
+
+### 6.2 Home
+
+Required: today strip (dhikr count, streak, resume session), next-prayer countdown + compact timetable, prayer check row, seasonal/time-aware adhkar suggestion (morning adhkar in the morning, nightly recitations after maghrib — reuse the sunset-aware logic), hadith of the day, quick links, nightly recitations checklist card.
+
+Mobile: everything renders from local data instantly; greeting varies with the Islamic time of day; Hijri date shown alongside Gregorian.
+
+### 6.3 Dhikr counter
+
+Required: saved dhikrs with Arabic/transliteration/target, tap-anywhere counting, circular progress, milestones at 25/50/75/100% with encouragement messages, confetti on completion, vibration toggle, per-day progress + streaks, temp/preset dhikrs (SubhanAllah 33, etc.).
+
+Mobile upgrades:
+
+- **Real haptics**: expo-haptics light impact per tap, success pattern at target — much better than `navigator.vibrate`.
+- **Volume-button counting** (Android; iOS if feasible) and count-with-screen-off mode with wake lock — the "physical tasbih" mode users actually want.
+- Sessions autosave locally on every tap — SQLite is fast enough that no debounce or flush-queue machinery is needed, and a killed app never loses a count.
+- Optional tap sound (off by default).
+- Landscape-agnostic; one-handed reach; counter never blocked by system UI.
+
+### 6.4 Quran reader
+
+Required: surah index with search and continue-reading card; ayah cards with the 4 scripts, multi-translation display, transliteration toggle, verse-number toggle; word-by-word with tappable words; tafsir viewer (switchable source); bookmarks; last-read tracking; in-reader settings drawer (Translations / Display / Audio tabs, script picker with live previews, reset-to-defaults); audio with reciter choice, playback speed, repeat off/verse/surah, autoplay-next, auto-scroll to playing ayah, **word-level highlight synced to timestamps**; ayah share cards; search.
+
+Mobile upgrades:
+
+- All reading data local (section 4); search is local FTS5 over Arabic (diacritic-insensitive) + translations.
+- **Background audio** with lock-screen / notification controls and interruption handling (calls, other apps).
+- Audio downloads per surah/reciter with an offline indicator per surah.
+- Verse actions on long-press (play from here, bookmark, share, tafsir, copy) as a native context sheet.
+- Reading position restored per surah, not just globally.
+- Juz/hizb/page navigation in the jump drawer, plus a "go to ayah" quick input.
+- v2: Madani mushaf page mode (pack), memorization mode (hide ayah / repeat ranges / A-B loop).
+
+### 6.5 Prayer times
+
+Required: today's five times + next-prayer countdown, monthly timetable, qibla compass with live heading and alignment indicator, calculation-method note, tap-to-log prayers with streak, location by GPS or manual city search with a saved location.
+
+Mobile upgrades — this module changes the most:
+
+- **On-device calculation with the `adhan` library.** No prayer-times API, no cache tables, no server: times for any date and any location, instantly, offline. The method is picked from the user's country on first run and overridable thereafter. Default mapping:
+
+  | Region                                   | Method                                                | Asr      |
+  | ---------------------------------------- | ----------------------------------------------------- | -------- |
+  | Pakistan, India, Bangladesh, Afghanistan | Karachi (Univ. of Islamic Sciences)                   | Hanafi   |
+  | Saudi Arabia                             | Umm al-Qura                                           | Standard |
+  | UAE                                      | Dubai                                                 | Standard |
+  | Qatar / Kuwait                           | Qatar / Kuwait                                        | Standard |
+  | Egypt and much of Africa                 | Egyptian General Authority of Survey                  | Standard |
+  | Turkey                                   | Diyanet                                               | Standard |
+  | Iran                                     | Tehran (Institute of Geophysics)                      | Standard |
+  | Singapore, Malaysia, Indonesia           | Singapore / MWL                                       | Standard |
+  | North America                            | ISNA (offer Moonsighting Committee as an alternative) | Standard |
+  | Everywhere else                          | Muslim World League                                   | Standard |
+
+  Hanafi Asr is the default only in Hanafi-majority countries, and stays user-switchable everywhere. Also expose per-prayer minute adjustments and a high-latitude rule (middle of the night / one-seventh / angle-based) for users above ~48°, where Fajr and Isha otherwise degrade. Show a short in-app note naming the active method — this is the single most common source of "your times are wrong" complaints.
+
+- **Adhan / notification per prayer**: per-prayer toggle, sound choice (full adhan, short tone, silent banner), pre-prayer reminder (e.g. 15 min before). Scheduled as local notifications in a rolling window (iOS caps pending notifications at 64, so schedule ~10 days and refresh on app open / background task).
+- Qibla via magnetometer + true-heading correction, with a calibration prompt and an accuracy hint; haptic tick when aligned.
+- Manual-city geocoding needs one online search, then the coordinates are stored and everything is offline thereafter. Multiple saved locations (home / travel) with quick switch.
+
+### 6.6 Duas, adhkar, 99 Names
+
+Required: Hisnul Muslim browser with favorites; a unified "Adhkar" library covering morning adhkar, evening adhkar, Ayatul Kursi, durood shareef, the last two ayahs of Al-Baqarah, and the nightly recitations checklist (Al-Ikhlas / Al-Falaq / An-Nas, Ayatul Kursi, last two of Baqarah); 99 Names index + detail; share cards for all of these.
+
+Mobile: adhkar sessions with built-in repeat counters per item (tap through "3×" items with haptics, auto-advance), and completion feeding the daily streak.
+
+### 6.7 Daily progress
+
+Required: streak, 2-week strip, totals, per-dhikr progress. Mobile: extend to a simple monthly heat view for dhikr + prayer log combined. No leaderboards, no pressure mechanics — streaks and gentle milestones only, in line with the app's tone.
+
+### 6.8 Settings
+
+Everything the web exposes: theme (system/light/dark), Arabic font family + sizes, script, translations, transliteration/verse-number toggles, reciter + audio behavior, vibration, reminder settings — plus notification per-prayer config, download/storage manager, backup & restore (section 7), language, and the credits/licenses screen.
+
+### 6.9 Listen — the Quran media player
+
+A first-class listening experience, structured like a music app but purpose-built for Quran. This is a separate surface from the reader (6.4): the reader is for _reading with audio_; Listen is for _listening_, possibly with the screen locked or the phone in a pocket. Both surfaces drive **one shared playback engine and queue** — a single audio instance owned by an app-level provider, never one player per screen — so starting audio in the reader populates the mini-player and vice versa, and two screens can never fight over the speaker.
+
+**Browse.** A Listen home inside the Quran tab: reciter picker (grid of reciter cards with image + name in Arabic and Latin), then that reciter's 114 surahs as a track list with durations and downloaded/offline indicators. Built-in collections play as playlists: Juz 1–30, Juz 'Amma, Al-Kahf (for Fridays), Al-Mulk & As-Sajdah (night), Ayatul Kursi + last two of Baqarah, plus user-created custom playlists (any ayah ranges, reorderable).
+
+**Full player screen.** Opens from the mini-player or any play action:
+
+- **Reciter image as artwork**, large, framed in the design language (see sourcing note below), on the evergreen `neutral` panel with the star lattice behind it — unmistakably Tasbihfy, not a generic music player.
+- Surah name (Arabic calligraphic + Latin), reciter name, ayah counter (e.g. "Ayah 45 of 286").
+- Scrubber with elapsed/remaining; **ayah-aware seeking** — small tick marks or a "previous/next ayah" pair alongside the usual ±10 s, powered by the segment timestamps.
+- Play/pause, next/previous surah in queue, playback speed, repeat (off / ayah / surah / playlist).
+- **Sleep timer** (15/30/60 min, end of surah, end of playlist) — essential for people who sleep to recitation.
+- Queue sheet: upcoming surahs, reorder, add/remove.
+- **Optional text panel** (the "lyrics view"): a toggle on the player flips the artwork area to scrolling Quran text — current ayah centered and highlighted (word-level highlight using the same segment data as the reader), previous/next ayahs dimmed above and below, with an optional single translation line under the Arabic. Script, font size, and translation follow the reader's settings. Tap any visible ayah to seek to it. State (text vs artwork) is remembered.
+- Ayah long-press in the text panel: bookmark, share card, open in reader.
+
+**System integration.** Background playback; lock-screen and notification controls with reciter artwork and surah title; correct interruption handling (calls, navigation prompts, other media apps); Bluetooth/headset button support; position memory per surah per reciter. Android Auto / CarPlay browse-and-play in v2 — listening in the car is a top use case.
+
+**Reciter images.** There is no licensed central source for reciter photographs, and shipping scraped photos is a rights problem. Two-track approach: (1) commission or design a consistent set of **star-8-framed portrait illustrations / calligraphic monograms** per reciter as the shipped default — it's on-brand and side-steps rights entirely; (2) where an actual photograph with clear permission exists (some reciters' estates and official sites allow it), use it. Never block the feature on photos; the monogram set is the baseline.
+
+### 6.10 Voice & AI — Tarteel-class features
+
+Tarteel's signature is speech recognition tuned for Quran recitation. Their app itself is closed, but they have open-sourced the building blocks: **`tarteel-ai/whisper-base-ar-quran`** and **`whisper-tiny-ar-quran`** on Hugging Face (Whisper fine-tuned on recitation) and the **`everyayah`** recitation dataset. That makes Tarteel-class features buildable in-house, running fully on-device via whisper.cpp or ONNX Runtime (tiny/base-size models are phone-friendly). ⚠️ The model cards don't state a license — verify redistribution terms with Tarteel before shipping anything built on them; if unclear, fine-tune our own on openly licensed recitation data instead.
+
+Phased, because each step is a product in itself:
+
+1. **Voice search — "Shazam for Quran" (v2).** Hold a mic button, recite or play any ayah, the app transcribes on-device and matches it against the local text index, then jumps to that ayah in the reader. High wow-factor, modest engineering (transcribe → fuzzy-match against diacritic-stripped local FTS index), fully offline. This is the first AI feature to ship.
+2. **Follow-along mode (v2.x).** While the user recites, the app tracks their position and auto-advances the highlighted ayah/page — hands-free reading, and the natural companion to memorization review.
+3. **Memorization mode with mistake feedback (v3).** Hide-the-ayah recall practice with peek, A-B looping, and spaced repetition per ayah range; the recognizer flags skipped/wrong words after each attempt. Feedback stays humble in tone — recognition of tajwid-heavy recitation is imperfect, and the app should say "check this word," never "you're wrong." Accuracy bar for launch is high; ship only when false-positive rates are genuinely low, because wrong corrections on Quran recitation destroy trust faster than any bug.
+
+Hard rules: all audio processing on-device, nothing recorded or uploaded, mic permission requested only when the user first taps a voice feature, with an explainer. Voice features never gate anything — the app is complete without them.
+
+---
+
+## 7. Backups & sync
+
+Two independent layers; both on by default where possible.
+
+1. **Automatic local snapshots.** Daily: copy the user DB to an app-managed snapshots folder (keep 7). Weekly: keep 4. Snapshot on app background via a background task; each is small (KBs–low MBs). The user DB and snapshots live in Documents so **OS device backups (iCloud / Google backup) carry them for free**; downloaded audio/packs are marked excluded so backups stay small.
+2. **Manual export / import.** One-tap export of a single backup file (JSON or the SQLite file) to the OS share sheet → Files/Drive/anywhere; import validates and merges (per-row `updated_at`, never silently overwrite newer local data). This is the user's escape hatch and migration path between devices without an account.
+3. **Account sync (optional).** Sign in via Better Auth (`@better-auth/expo`) against the same backend that serves tasbihfy.com, so existing accounts work and data is shared across web and mobile. Sync dhikrs, sessions, daily progress, prayer log, bookmarks, and favorites using the per-row `updated_at` resolution from 4.4. A guest who signs in with existing local data has it migrated up to the account, never discarded.
+4. **Restore UX.** Settings → Backup shows last snapshot time, snapshot list with restore, export, import. Restoring makes a safety snapshot first.
+
+---
+
+## 8. Widgets & OS integration
+
+- **Widgets (v1.x, soon after launch):** prayer times widget (next prayer + countdown; medium: all five), dhikr streak widget. Android via react-native-android-widget, iOS via WidgetKit target.
+- **iOS Live Activity** for the next-prayer countdown (v2).
+- **Quick actions** (long-press app icon): New dhikr session, Continue reading, Qibla.
+- **Deep links**: Universal Links / App Links for tasbihfy.com paths (`/quran/<surah>`, `/duas/...`, `/99-names/...`), so shared web links open directly in the app when it is installed.
+- **Share target**: accept text shared from other apps to create a dhikr.
+- App respects system font scaling, RTL system locales, and dark mode.
+
+---
+
+## 9. Quality-of-life & UX patterns (the "best app" checklist)
+
+- **Cold start under ~1.5 s to interactive**; last screen restored.
+- Skeletons only where a download is genuinely pending; local content renders synchronously.
+- Every list remembers scroll position.
+- Hijri date support throughout (with the ±1 day adjustment setting Muslims expect).
+- Ramadan awareness: suhoor/iftar countdown on Home during Ramadan (derived from Fajr/Maghrib — no extra data needed).
+- Sensible empty states with one clear action (e.g. empty dhikr list offers the classic presets).
+- Confirm-before-destroy for dhikr/session deletion, with undo snackbar where cheap.
+- No account walls, no rating nags in the first week, no notification pre-permission until the user turns something on that needs it (ask in context, with a custom explainer first).
+- Privacy: no third-party analytics SDKs in v1; if analytics later, self-hosted/aggregate only. Location never leaves the device except the manual-city geocode query.
+- Accessibility: VoiceOver/TalkBack labels on the counter and player, dynamic type, reduce-motion honored (confetti becomes a static celebration).
+- Error tone: calm and specific ("Audio for this surah isn't downloaded yet") — never raw errors.
+- App works fully in airplane mode from first launch; test this as a release gate.
+
+---
+
+## 10. Milestones
+
+1. **M1 — Foundation** _(in progress)_: Expo project, design system (tokens, Skia patterns, star-8, typography), tabs, bundled SQLite pipeline + Quran text rendering for all 4 scripts.
+   - Done: Expo SDK 57 project and dependency set; design tokens and palettes; typography and font loading; the Skia lattice, star-8 badge, and ornaments; theme provider with persisted light/dark; `app.json` and permission plugins; lint, typecheck, and a passing Android bundle.
+   - Done: the QUL data pipeline (`data/`), producing `assets/db/quran.db` with all four scripts, word-by-word, translations, metadata, and the FTS5 search index.
+   - Done: all 23 QUL resources downloaded and built into `assets/db/quran.db` (38.8 MB), verified by `npm run data:verify`; the Uthmanic Hafs and IndoPak fonts from 5.2 now ship.
+   - Remaining: the runtime layer that opens and queries `quran.db`, and the reader UI that renders the four scripts.
+   - Deferred out of M1: tabs, pending the 6.1 decision.
+2. **M2 — Counter + Home**: dhikr CRUD, counting with haptics, streaks/daily progress, Home dashboard.
+3. **M3 — Quran complete**: translations, word-by-word, tafsir pack, bookmarks/last-read, in-reader audio with downloads + word highlight, share cards, search.
+4. **M4 — Listen**: full media player (player screen, mini-player, queue, playlists, sleep timer, lock-screen/background, streaming + downloads, optional text panel), reciter artwork set.
+5. **M5 — Prayer**: adhan-lib calculation, notifications/adhan, qibla, tracker, monthly view.
+6. **M6 — Content library**: duas, adhkar sessions, 99 names, nightly recitations.
+7. **M7 — Backups, sync, polish**: snapshots, export/import, Better Auth sync, settings, storage manager, accessibility pass, airplane-mode gate.
+8. **M8 — Launch**: store assets, quick actions, deep links; widgets in the first post-launch update.
+9. **Post-launch**: voice search (6.10 phase 1), Android Auto / CarPlay, Live Activities, mushaf page mode, then follow-along and memorization mode.

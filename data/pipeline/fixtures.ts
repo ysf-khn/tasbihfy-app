@@ -1,0 +1,205 @@
+/**
+ * `npm run data:fixtures`
+ *
+ * Writes a small set of synthetic databases shaped exactly like QUL's exports,
+ * so the pipeline can be exercised without the real downloads. It also serves
+ * as executable documentation of the input schemas, which are taken from
+ * TarteelAI/quranic-universal-library `lib/exporter/*.rb`.
+ *
+ * The Arabic in here is deliberately NOT Quran text — it is dhikr vocabulary,
+ * so no fixture can ever be mistaken for scripture.
+ */
+
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+const OUT_DIR = process.env.QUL_SOURCES ?? '.tmp/fixtures';
+
+/** surah -> ayah count. A handful of short surahs is enough to exercise joins. */
+const SURAHS: [number, number, string, string][] = [
+  [1, 7, 'Al-Fatihah', 'الفاتحة'],
+  [112, 4, 'Al-Ikhlas', 'الإخلاص'],
+  [113, 5, 'Al-Falaq', 'الفلق'],
+  [114, 6, 'An-Nas', 'الناس'],
+];
+
+const WORDS_PER_AYAH = 4;
+/** Diacritics and an alef wasla, so search folding gets a real workout. */
+const WORD_FORMS = ['سُبْحَانَ', 'ٱللّٰهِ', 'وَبِحَمْدِهِ', 'ٱلْعَظِيمِ'];
+
+type Verse = { id: number; surah: number; ayah: number; key: string };
+
+const verses: Verse[] = [];
+{
+  let id = 0;
+  for (const [surah, ayahCount] of SURAHS) {
+    for (let ayah = 1; ayah <= ayahCount; ayah++) {
+      id++;
+      verses.push({ id, surah, ayah, key: `${surah}:${ayah}` });
+    }
+  }
+}
+
+function make(name: string, ddl: string, insert: string, rows: unknown[][]): void {
+  const path = join(OUT_DIR, name);
+  rmSync(path, { force: true });
+  const db = new DatabaseSync(path);
+  db.exec(ddl);
+  const statement = db.prepare(insert);
+  db.exec('BEGIN');
+  for (const row of rows) statement.run(...(row as never[]));
+  db.exec('COMMIT');
+  db.close();
+}
+
+mkdirSync(OUT_DIR, { recursive: true });
+
+// --- Quran script, ayah by ayah (ExportQuranAyahScript) ---------------------
+for (const script of ['uthmani-simple', 'uthmani', 'imlaei', 'indopak']) {
+  make(
+    `${script}-ayah-by-ayah.db`,
+    'CREATE TABLE verses (id INTEGER, verse_key TEXT, surah INTEGER, ayah INTEGER, text TEXT);',
+    'INSERT INTO verses (id, verse_key, surah, ayah, text) VALUES (?, ?, ?, ?, ?)',
+    verses.map((v) => [v.id, v.key, v.surah, v.ayah, `${WORD_FORMS.join(' ')} [${script}]`])
+  );
+}
+
+// --- Quran script, word by word (ExportQuranWordScript) ---------------------
+const wordRows: { id: number; location: string; surah: number; ayah: number; word: number }[] = [];
+{
+  let id = 0;
+  for (const verse of verses) {
+    for (let word = 1; word <= WORDS_PER_AYAH; word++) {
+      id++;
+      wordRows.push({ id, location: `${verse.key}:${word}`, surah: verse.surah, ayah: verse.ayah, word });
+    }
+  }
+}
+
+for (const script of ['uthmani-simple', 'uthmani', 'imlaei', 'indopak']) {
+  make(
+    `${script}-word-by-word.db`,
+    'CREATE TABLE words (id INTEGER, location TEXT, surah INTEGER, ayah INTEGER, word INTEGER, text TEXT);',
+    'INSERT INTO words (id, location, surah, ayah, word, text) VALUES (?, ?, ?, ?, ?, ?)',
+    wordRows.map((w) => [w.id, w.location, w.surah, w.ayah, w.word, WORD_FORMS[w.word - 1]])
+  );
+}
+
+// --- Word gloss (ExportWordTranslation / ExportWordTransliteration) ---------
+make(
+  'english-word-by-word-translation.db',
+  'CREATE TABLE word_translation (surah_number INTEGER, ayah_number INTEGER, word_number TEXT, text TEXT);',
+  'INSERT INTO word_translation (surah_number, ayah_number, word_number, text) VALUES (?, ?, ?, ?)',
+  wordRows.map((w) => [w.surah, w.ayah, String(w.word), `gloss-${w.word}`])
+);
+
+make(
+  'english-wbw-transliteration.db',
+  'CREATE TABLE word_transliteration (surah_number INTEGER, ayah_number INTEGER, word_number TEXT, text TEXT);',
+  'INSERT INTO word_transliteration (surah_number, ayah_number, word_number, text) VALUES (?, ?, ?, ?)',
+  wordRows.map((w) => [w.surah, w.ayah, String(w.word), `translit-${w.word}`])
+);
+
+// --- Ayah transliteration (ExportTransliteration) --------------------------
+make(
+  'transliteration-ayah-by-ayah.db',
+  'CREATE TABLE transliterations (sura INTEGER, ayah INTEGER, ayah_key TEXT, text TEXT);',
+  'INSERT INTO transliterations (sura, ayah, ayah_key, text) VALUES (?, ?, ?, ?)',
+  verses.map((v) => [v.surah, v.ayah, v.key, `subhana llahi wa bihamdihi (${v.key})`])
+);
+
+// --- Translations (ExportTranslation, "simple" variant) --------------------
+for (const [file, blurb] of [
+  ['saheeh-international-simple.db', 'Saheeh sample'],
+  ['junagarhi-simple.db', 'Urdu sample'],
+  ['diyanet-turkish-simple.db', 'Turkish sample'],
+  ['indonesian-ministry-simple.db', 'Indonesian sample'],
+] as const) {
+  make(
+    file,
+    'CREATE TABLE translation (surah INTEGER, ayah INTEGER, ayah_key TEXT, text TEXT);',
+    'INSERT INTO translation (surah, ayah, ayah_key, text) VALUES (?, ?, ?, ?)',
+    verses.map((v) => [v.surah, v.ayah, v.key, `${blurb} for ${v.key}`])
+  );
+}
+
+// --- Metadata (ExportQuranMetaData) ----------------------------------------
+make(
+  'quran-metadata-surah.db',
+  `CREATE TABLE chapters (id INTEGER PRIMARY KEY, name TEXT, name_simple TEXT, name_arabic TEXT,
+    revelation_order INTEGER, revelation_place TEXT, verses_count INTEGER, bismillah_pre INTEGER);`,
+  `INSERT INTO chapters (id, name, name_simple, name_arabic, revelation_order, revelation_place, verses_count, bismillah_pre)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  SURAHS.map(([id, count, latin, arabic], index) => [
+    id,
+    latin,
+    latin,
+    arabic,
+    index + 1,
+    'makkah',
+    count,
+    id === 1 ? 0 : 1,
+  ])
+);
+
+make(
+  'quran-metadata-ayah.db',
+  `CREATE TABLE verses (id INTEGER PRIMARY KEY, surah_number INTEGER, ayah_number INTEGER,
+    verse_key TEXT, words_count INTEGER, text TEXT);`,
+  'INSERT INTO verses (id, surah_number, ayah_number, verse_key, words_count, text) VALUES (?, ?, ?, ?, ?, ?)',
+  verses.map((v) => [v.id, v.surah, v.ayah, v.key, WORDS_PER_AYAH, WORD_FORMS.join(' ')])
+);
+
+/** Divisions carry a JSON `verse_mapping` of surah -> ayah range. */
+function divisionRows(buckets: number): unknown[][] {
+  const perBucket = Math.ceil(verses.length / buckets);
+  const rows: unknown[][] = [];
+  for (let bucket = 0; bucket < buckets; bucket++) {
+    const slice = verses.slice(bucket * perBucket, (bucket + 1) * perBucket);
+    if (slice.length === 0) continue;
+    const mapping: Record<string, string> = {};
+    for (const verse of slice) {
+      const existing = mapping[verse.surah];
+      mapping[verse.surah] = existing ? `${existing.split('-')[0]}-${verse.ayah}` : `${verse.ayah}`;
+    }
+    rows.push([
+      bucket + 1,
+      slice.length,
+      slice[0].key,
+      slice[slice.length - 1].key,
+      JSON.stringify(mapping),
+    ]);
+  }
+  return rows;
+}
+
+for (const [file, table, column, buckets] of [
+  ['quran-metadata-juz.db', 'juz', 'juz_number', 2],
+  ['quran-metadata-hizb.db', 'hizbs', 'hizb_number', 4],
+  ['quran-metadata-rub.db', 'rub', 'rub_number', 8],
+  ['quran-metadata-manzil.db', 'manzil', 'manzil_number', 2],
+  ['quran-metadata-ruku.db', 'ruku', 'ruku_number', 5],
+] as const) {
+  make(
+    file,
+    `CREATE TABLE ${table} (${column} INTEGER PRIMARY KEY, verses_count INTEGER,
+      first_verse_key TEXT, last_verse_key TEXT, verse_mapping TEXT);`,
+    `INSERT INTO ${table} (${column}, verses_count, first_verse_key, last_verse_key, verse_mapping)
+     VALUES (?, ?, ?, ?, ?)`,
+    divisionRows(buckets)
+  );
+}
+
+make(
+  'quran-metadata-sajdah.db',
+  'CREATE TABLE sajdah (id INTEGER PRIMARY KEY, verse_key TEXT, sajdah_type TEXT);',
+  'INSERT INTO sajdah (id, verse_key, sajdah_type) VALUES (?, ?, ?)',
+  [
+    [1, '113:2', 'recommended'],
+    [2, '114:3', 'obligatory'],
+  ]
+);
+
+console.log(`Wrote fixture sources to ${OUT_DIR}/`);
+console.log(`Build against them with:\n  QUL_SOURCES=${OUT_DIR} QUL_OUTPUT=.tmp/quran.db npm run data:build`);

@@ -1,56 +1,51 @@
-# Welcome to your Expo app 👋
+# Tasbihfy Mobile
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Native Quran, tasbih, and prayer app — fully offline, no ads, no account required.
 
-## Get started
+A standalone Expo project with no code dependency on tasbihfy.com, which stays a separate product on
+the web. See [`MOBILE_APP_SPEC.md`](./MOBILE_APP_SPEC.md) for the full product and technical spec,
+and [`AGENTS.md`](./AGENTS.md) for the working conventions.
 
-1. Install dependencies
+## Getting started
 
-   ```bash
-   npm install
-   ```
+This is a **dev build**, not Expo Go — config plugins are needed for audio, notifications, MMKV, and
+later widgets.
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```sh
+npm install
+npm run prebuild        # expo prebuild --clean, regenerates /ios and /android
+npm run ios             # or: npm run android
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+`npm start` alone works for JS-only changes once a dev build is installed on the device.
 
-### Other setup steps
+## Checks
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```sh
+npm run typecheck
+npm run lint
+npx expo export --platform android   # catches resolution and bundling breaks
+```
 
-## Learn more
+## Where things live
 
-To learn more about developing your project with Expo, look at the following resources:
+| Path                       | What                                                                  |
+| -------------------------- | --------------------------------------------------------------------- |
+| `src/app/`                 | expo-router routes. Navigation is **unconfirmed** — see `NAVIGATION.md` |
+| `src/theme/`               | Design tokens, palette, typography. The only place raw hex is allowed  |
+| `src/components/geometry/` | The rub el hizb lattice, star-8 badge, and ornaments, drawn with Skia  |
+| `src/components/ui/`       | Primitives (`Text`, `Panel`)                                           |
+| `src/storage/`             | MMKV prefs; the SQLite DBs land here next                              |
+| `assets/fonts/`            | Bricolage Grotesque and Amiri, both OFL                                |
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Status
 
-## Join the community
+**M1 — Foundation**, partially done: design system, typography, and the geometric identity are in
+place and rendered on the reference screen at `/`. Still to come in M1: the QUL data pipeline and the
+bundled SQLite Quran text for all four scripts.
 
-Join our community of developers creating universal apps.
+## Licences
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Bundled fonts are OFL; their licences ship alongside them in `assets/fonts/`. Quran datasets come
+from [QUL](https://qul.tarteel.ai) and each carries its own attribution terms, to be shown on the
+in-app credits screen (spec §4.1).
