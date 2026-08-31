@@ -47,7 +47,6 @@ export const KV_KEYS = {
    * not what it recorded, and §4.4 keeps a settings mirror for backups anyway.
    */
   dhikrHaptics: 'dhikr.haptics',
-  dhikrKeepAwake: 'dhikr.keepAwake',
   dhikrLastOpened: 'dhikr.lastOpened',
 
   /**

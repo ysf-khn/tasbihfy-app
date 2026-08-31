@@ -15,7 +15,7 @@ _Last updated 2026-08-31. Milestone detail lives in section 10; this is the shor
 **In the repo now — M1 and M2 complete.**
 
 - Expo SDK 57 project on the New Architecture, TypeScript strict, expo-router. Dev build only (`npm run prebuild`), never Expo Go.
-- Full section-3 dependency set installed on SDK-compatible versions: Skia 2.6.2, expo-sqlite / audio / notifications / location / sensors / haptics / keep-awake / localization / sharing / file-system, MMKV 4 (with Nitro), `adhan`, react-native-view-shot.
+- Full section-3 dependency set installed on SDK-compatible versions: Skia 2.6.2, expo-sqlite / audio / notifications / location / sensors / haptics / localization / sharing / file-system, MMKV 4 (with Nitro), `adhan`, react-native-view-shot.
 - Design system in `src/theme` — both palettes from 5.1 exactly, spacing/radii/lattice/ornament/motion tokens, the typography rules from 5.2, and a theme provider (system/light/dark) persisted to MMKV. `palette.ts` is the only file in the codebase permitted to contain raw hex.
 - The geometric identity from 5.3, drawn in Skia, in `src/components/geometry` — the rub el hizb tile tiled edge-to-edge into a single path, all five fade masks at their exact stop values, the star-8 badge with its inset-hairline variant, ornament divider, heading rule, and gold double-frame.
 - A design-foundation reference screen at `/` rendering every token, fade variant, badge, and type step, so the design language can be checked on device before features are built on it.
@@ -103,7 +103,7 @@ Every statement in the layer was run against the real database before the app wa
 - **Tap anywhere, on `onPressIn`.** A counter that waits to see whether a touch becomes a drag feels broken at speed. Every tap writes the session row and its ledger row in one transaction, so a killed app never loses a count and Home is never behind the counter — no debounce and no flush queue, because SQLite is fast enough that either would be inventing a problem.
 - **A sitting is one ledger row whose count grows**, not one row per tap, and **reset closes the sitting rather than zeroing it**, so a completed 33 stays in the day. Deleting a dhikr is a tombstone; the ledger keeps every sitting counted with it.
 - The ring and the completion confetti are drawn in Skia from the app's own geometry (5.3), animated on the UI thread, and both honour reduce-motion. Milestones mark a position in the count and nothing else — see 6.7.
-- **Not built, and deliberately not faked**: volume-button counting needs a native key-event listener that no Expo module provides, and the optional tap sound needs an audio asset that has not been made. What ships is the achievable half of counting with the screen off — the screen is held awake while a sitting is open.
+- **Volume-button counting and count-with-screen-off were cut** rather than deferred — see the note at the end of 6.3. `expo-keep-awake` came out of the dependency set with them, since the wake lock existed only for that feature. The optional tap sound is still wanted and still unbuilt; it needs an audio asset that has not been made.
 
 **Home and Progress are built** (6.2, 6.7). Home reads today from the one rolled-up row and renders synchronously, with no skeleton and no effect, which is what the rollup exists for given every tab mounts on a cold start.
 
@@ -121,7 +121,7 @@ Every statement in the layer was run against the real database before the app wa
 1. **Nothing has run on a device.** Every check so far is static — typecheck, lint, an Android bundle, and the SQL run against the real database on a desktop. The shell's safe-area assumptions, whether Android tints the two raster tab icons, and every timing number in this section are unverified on hardware. `NAVIGATION.md` lists what to look at first.
 2. **The mini-player has no implementation for Android or iOS < 26.** `NativeTabs.BottomAccessory` is the iOS 26 tab-bar accessory and there is no equivalent elsewhere; since the tab bar's height cannot be measured, a floating bar cannot position itself against it, which leaves composing the player into each tab's stack over shared state. Settle it in M4 — it is the accepted cost of the native tab bar.
 3. Splash and notification icon are still Expo template artwork and need the star-8 mark on evergreen (5.3). The **app icon** is now generated from the Tasbihfy logo by `npm run icons` — note its teal is not the emerald of 5.1, so the icon reads cooler than the app interior.
-4. **Volume-button counting and the counter's tap sound are unbuilt** (6.3). The first needs a native key-event listener that no Expo module provides — a config plugin of its own — and the second needs an audio asset that has not been made. Until the volume buttons exist, "count with the screen off" is only the wake lock.
+4. **The counter's optional tap sound is unbuilt** (6.3) — it needs an audio asset that has not been made. It is the only thing 6.3 still asks for; volume-button counting and screen-off counting were cut from the spec rather than deferred.
 5. The reader is the translation view only. The jump drawer (juz/hizb/page navigation, go-to-ayah), bookmarks, tafsir, verse actions, ayah share cards and in-reader audio are all still M3, and verse search has a runtime layer but no screen.
 6. Mushaf page mode (6.11) is specified but unbuilt. Nothing in `data/manifest.ts` fetches a QUL mushaf layout yet, so `quran.db` has no line table and the app has no page numbers. Stage 1 — bundling one layout — is small and unblocks page navigation on its own.
 7. **`app.json` declares `UIBackgroundModes: ["audio"]` while no audio exists yet** — an automatic Apple rejection under Guideline 2.5.4 if submitted before M4. Harmless during development, but see 11.1.
@@ -365,10 +365,15 @@ Required: saved dhikrs with Arabic/transliteration/target, tap-anywhere counting
 Mobile upgrades:
 
 - **Real haptics**: expo-haptics light impact per tap, success pattern at target — much better than `navigator.vibrate`.
-- **Volume-button counting** (Android; iOS if feasible) and count-with-screen-off mode with wake lock — the "physical tasbih" mode users actually want.
 - Sessions autosave locally on every tap — SQLite is fast enough that no debounce or flush-queue machinery is needed, and a killed app never loses a count.
 - Optional tap sound (off by default).
 - Landscape-agnostic; one-handed reach; counter never blocked by system UI.
+
+**Ruled out: volume-button counting and count-with-screen-off.** Both were specified here and both are struck, permanently.
+
+The volume buttons are a system control with one meaning, and this app is also a Quran player (6.9) — a volume press during a recitation has to change the volume, not add a tasbih. Repurposing them makes the app fight the OS for a control the user did not lend it, it is undiscoverable to everyone who is not told, and app-store review is hostile to software that alters the behaviour of the standard switches. "The physical tasbih mode users actually want" was an assumption, not a finding.
+
+Screen-off counting goes with them: without the volume buttons there is no way to count a screen that is off, and a wake lock is the opposite of the feature rather than half of it — it keeps a bright screen on and burns battery. The count, the ring and the milestones are what the screen is for. A user who wants to count without looking has a tasbih in their hand already, and the app should not pretend to replace it.
 
 ### 6.4 Quran reader
 
@@ -640,7 +645,7 @@ Two independent layers; both on by default where possible.
    - Done: the habit machinery of 6.7 that does not depend on other milestones — per-practice goals with asymmetric adaptation, the Fajr-to-Fajr day boundary, streaks derived from the ledger, and the lattice year.
    - Done: Home and Progress (6.2, 6.7) — the one-row read, per-practice rings and streaks, resume slots, the fortnight strip and the full year.
    - Done: onboarding minus its prayer screens (6.12) — the promise, the practice picker and the daily intention. Location, calculation method and reminders wait for M5, when there is a prayer engine to configure.
-   - Remaining: volume-button counting and the tap sound (6.3), both listed in section 0's gaps. Everything else in 6.2 that Home still lacks — the prayer countdown, the adhkar suggestion, the hadith of the day — is M5 and M6 by design.
+   - Remaining: the optional tap sound (6.3), listed in section 0's gaps. Everything else in 6.2 that Home still lacks — the prayer countdown, the adhkar suggestion, the hadith of the day — is M5 and M6 by design.
 3. **M3 — Quran complete**: translations, word-by-word, tafsir pack, bookmarks/last-read, in-reader audio with downloads + word highlight, share cards, search, and **stage 1 of mushaf page mode** (6.11) — one bundled layout, so page numbers, page navigation and per-page bookmarks exist without any font download.
    - Reading starts writing to the ledger, which is what makes **khatma tracking** (6.7) possible. Layout stage 1 earns its place here twice over: it is what lets progress read "page 47 of 604" instead of an ayah count.
 4. **M4 — Listen**: full media player (player screen, mini-player, queue, playlists, sleep timer, lock-screen/background, streaming + downloads, optional text panel), reciter artwork set.

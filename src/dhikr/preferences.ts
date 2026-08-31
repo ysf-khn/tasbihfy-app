@@ -6,18 +6,15 @@
  * and `display.ts` (what changes only the drawing). Nothing here is history, so
  * nothing here belongs in the ledger.
  *
- * **Not built yet, and deliberately not faked:**
+ * **Do not add a wake lock or a volume-button listener here.** Both were once
+ * specified and both are struck; the note at the end of §6.3 has the reasons.
+ * The short version: this app is also a Quran player, so a volume press has to
+ * change the volume, and a screen held bright so it can be ignored is the
+ * opposite of counting with it off.
  *
- * - **Volume-button counting** (§6.3, Android first) needs a native key-event
- *   listener; there is no Expo module for it, so it is a config plugin of its
- *   own. A dead switch would be worse than none.
- * - **The optional tap sound** needs an audio asset that has not been made. The
- *   toggle lands with the sound.
- *
- * What *is* here is the achievable half of "count with the screen off": the
- * screen is held awake while a sitting is open, so a long tasbih is not
- * interrupted by the display sleeping. True eyes-closed counting arrives with
- * the volume buttons.
+ * The optional tap sound of §6.3 is still wanted. It lands with the audio asset
+ * it needs, and its toggle lands with it — a switch for a sound that does not
+ * exist is worse than no switch.
  */
 
 import { useCallback } from 'react';
@@ -29,20 +26,14 @@ export interface CounterSettings {
   /** Light impact on every tap, success pattern at the target. On by default. */
   haptics: boolean;
   setHaptics: (next: boolean) => void;
-  /** Hold the screen on while a sitting is open. Off by default — it costs battery. */
-  keepAwake: boolean;
-  setKeepAwake: (next: boolean) => void;
 }
 
 export function useCounterSettings(): CounterSettings {
   const [haptics, setStoredHaptics] = useMMKVBoolean(KV_KEYS.dhikrHaptics, kv);
-  const [keepAwake, setStoredKeepAwake] = useMMKVBoolean(KV_KEYS.dhikrKeepAwake, kv);
 
   return {
     haptics: haptics ?? true,
     setHaptics: useCallback((next: boolean) => setStoredHaptics(next), [setStoredHaptics]),
-    keepAwake: keepAwake ?? false,
-    setKeepAwake: useCallback((next: boolean) => setStoredKeepAwake(next), [setStoredKeepAwake]),
   };
 }
 

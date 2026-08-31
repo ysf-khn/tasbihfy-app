@@ -121,9 +121,10 @@ hooks.ts     the React surface
 
 ## The counter, Home and Progress
 
-- `src/dhikr/` holds what changes how the counter *feels* (haptics, keep-awake) and the milestone
-  copy; the counts themselves are in the DB. Same split as the reader's `preferences.ts` /
-  `display.ts`.
+- `src/dhikr/` holds what changes how the counter *feels* (haptics) and the milestone copy; the
+  counts themselves are in the DB. Same split as the reader's `preferences.ts` / `display.ts`.
+  **No wake lock and no volume-button listener** — both were specified once and both are struck;
+  the note at the end of spec §6.3 says why.
 - **`ProgressRing`** (`src/components/ui/progress-ring.tsx`) is the one ring — the counter passes
   `marker`, Home does not. Don't add a second.
 - **`LatticeYear` / `LatticeStrip`** draw one Skia canvas each, never one per day: Home mounts on

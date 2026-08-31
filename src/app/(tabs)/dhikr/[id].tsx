@@ -1,5 +1,4 @@
 import * as Haptics from 'expo-haptics';
-import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { Link, Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -89,14 +88,6 @@ function Counter({
   const [count, setCount] = useState(session.count);
   const [milestone, setMilestone] = useState<Milestone | null>(null);
   const [celebrateAt, setCelebrateAt] = useState(0);
-
-  useEffect(() => {
-    if (!settings.keepAwake) return;
-    activateKeepAwakeAsync(KEEP_AWAKE_TAG);
-    return () => {
-      deactivateKeepAwake(KEEP_AWAKE_TAG);
-    };
-  }, [settings.keepAwake]);
 
   const tap = useCallback(() => {
     const previous = countRef.current;
@@ -208,11 +199,6 @@ function Counter({
                 active={settings.haptics}
                 onPress={() => settings.setHaptics(!settings.haptics)}
               />
-              <ControlButton
-                label={settings.keepAwake ? 'Screen stays on' : 'Screen may sleep'}
-                active={settings.keepAwake}
-                onPress={() => settings.setKeepAwake(!settings.keepAwake)}
-              />
             </View>
           </View>
         </Pressable>
@@ -251,7 +237,6 @@ function ControlButton({
 }
 
 const RING_SIZE = 240;
-const KEEP_AWAKE_TAG = 'tasbihfy-counter';
 
 const styles = StyleSheet.create({
   scroll: { flexGrow: 1 },
