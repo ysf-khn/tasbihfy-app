@@ -69,7 +69,8 @@ Nothing here has run on a device yet; `NAVIGATION.md` lists what to check first.
 
 ## Motivation, streaks and onboarding
 
-Spec §6.7 and §6.12, decided before M2 so the counter and Home do not have to invent it. One rule governs it:
+Spec §6.7 and §6.12. Decided before M2 and **built in it** — `src/user/` is the layer, and the
+section below covers the code. One rule governs it:
 
 **Count what the user did. Never score what it was worth.** Days, pages, juz and prayers are facts and can be shown back. Points, tiers, levels, leaderboards and **hasanat totals** are out, permanently — as are loss-aversion streak prompts and streak repair.
 
@@ -79,6 +80,61 @@ Four things to know before touching progress, Home, or the writable DB:
 - **Streaks need an activity ledger, not state.** `activity` is append-only and `daily_summary` is rolled up in the same transaction; Home reads one row, because it renders with no skeleton and mounts on every cold start. `day_key` is denormalised at write time or a timezone change silently rewrites history. Schema in §4.4.
 - **Goals are per practice**, against the user's own minimum. There is no global streak.
 - **Personalisation moves Home's cards, never the tab bar.** Five is Android's ceiling, and changing the set remounts the navigator.
+
+## The writable user DB
+
+`src/user/` is the app's **second** database (spec §4.4) — created empty on first launch, the only
+thing the app writes to, and what a backup or a sync would carry. `src/quran/` is the read-only
+corpus; the two are never confused because **neither uses `useSQLiteContext()`** (expo-sqlite's
+context is global and the innermost provider wins). Use `useUserDb()` here and `useQuranDb()` there.
+
+```
+schema.ts    every table in §4.4, one migration, plus the seeded presets and defaults
+db.tsx       the open, and useUserDbVersion / useUserQuery
+day.ts       what a day is — Fajr to Fajr
+activity.ts  the ledger, the rollup, and the goal writes
+goals.ts     pure goal logic and reads
+streaks.ts   best and current, derived
+dhikrs.ts    §6.3's saved dhikrs and sittings
+profile.ts   §6.12's practice picker
+hooks.ts     the React surface
+```
+
+- **Reads and writes are both synchronous.** Everything is by primary key or bounded by a single
+  day, and §6.3 wants a tap autosaved with no debounce — which is only simple if the write is a
+  plain function call.
+- **Reactivity is SQLite's, not a store's.** The database is opened with `enableChangeListener`, so
+  any write bumps `useUserDbVersion` and every hook over it re-reads. Pass a **module-level constant
+  array** of table names — a fresh array re-subscribes on every render.
+- **The rollup is written in the same transaction as the ledger row**, and `rollupDay` recomputes a
+  day whole rather than applying a delta. Never write `daily_summary` any other way.
+- **`writeActivity` is the no-transaction variant** of `recordActivity`, for a caller that already
+  has one open. SQLite has no nested transactions, so calling `recordActivity` inside
+  `withTransactionSync` will throw.
+- **Goal writes live in `activity.ts`, not `goals.ts`.** Changing a target changes which practices
+  today *met*, so the goal write and the re-rollup have to be one transaction. `goals.ts` stays pure
+  logic and reads, which is what lets the ledger import it without a cycle.
+- **Never un-count anything.** Reset closes a sitting, delete is a tombstone, dropping a practice
+  removes its goal and leaves every past `practices_met` alone.
+- The day boundary is `05:00` local until M5 installs the real Fajr through `setDayBoundary`. Rows
+  keep the `day_key` they were written with — that denormalisation is the point.
+
+## The counter, Home and Progress
+
+- `src/dhikr/` holds what changes how the counter *feels* (haptics, keep-awake) and the milestone
+  copy; the counts themselves are in the DB. Same split as the reader's `preferences.ts` /
+  `display.ts`.
+- **`ProgressRing`** (`src/components/ui/progress-ring.tsx`) is the one ring — the counter passes
+  `marker`, Home does not. Don't add a second.
+- **`LatticeYear` / `LatticeStrip`** draw one Skia canvas each, never one per day: Home mounts on
+  every cold start. Fill is opacity, never a colour ramp — §6.7 does not grade one day against
+  another.
+- The counter is wrapped in a `ScrollView` it does not need, because the native tab bar only grants
+  content insets to a findable first scrollable and its height cannot be measured. Don't remove it.
+- **Onboarding replaces the navigator** rather than being a route (`FirstRun` in
+  `src/app/_layout.tsx`): it is not a destination, and a route would need guarding on every tab.
+  It offers only `AVAILABLE_PRACTICES` — extend that constant when a milestone makes a practice
+  recordable, and `DEFAULT_PRACTICES` only if it should also be pre-selected.
 
 ## Design system
 

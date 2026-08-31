@@ -49,4 +49,13 @@ export const KV_KEYS = {
   dhikrHaptics: 'dhikr.haptics',
   dhikrKeepAwake: 'dhikr.keepAwake',
   dhikrLastOpened: 'dhikr.lastOpened',
+
+  /**
+   * Whether the first run has been seen — see `src/onboarding/`. A preference
+   * rather than a row, because the *result* of onboarding is already in the
+   * writable DB (`profile`, `goals`) and this only records that the user has
+   * been asked. It is set by skipping as much as by finishing: §6.12's flow
+   * never blocks, so declining it is a completed answer.
+   */
+  onboardingSeen: 'onboarding.seen',
 } as const;

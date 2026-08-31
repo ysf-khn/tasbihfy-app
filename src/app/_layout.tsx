@@ -3,10 +3,12 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvide
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { OnboardingFlow } from '@/onboarding/flow';
+import { useOnboardingSeen } from '@/onboarding/state';
 import { QuranDbProvider } from '@/quran/db';
 import { fontAssets } from '@/theme/fonts';
 import { ThemeProvider, useTheme } from '@/theme/theme-provider';
@@ -76,30 +78,54 @@ function AppShell() {
             first-launch migration creates empty tables.
           */}
           <UserDbProvider fallback={<View style={{ flex: 1, backgroundColor: colors.base100 }} />}>
-            {/*
-              The root stack holds one route that matters — `(tabs)`, the five-tab
-              shell of §6.1 — plus the two developer reference screens, which
-              are pushed *over* the tab bar because they are not destinations.
+            <FirstRun>
+              {/*
+                The root stack holds one route that matters — `(tabs)`, the five-tab
+                shell of §6.1 — plus the two developer reference screens, which
+                are pushed *over* the tab bar because they are not destinations.
 
-              The Quran playback engine mounts here too when it is built (M4),
-              above the tabs rather than inside either of the two that use it:
-              Quran and Listen are two entry points to one queue, and a player
-              owned by a tab would become two players. See NAVIGATION.md.
-            */}
-            <Stack screenOptions={{ headerShown: false }}>
-              <Stack.Screen name="(tabs)" />
-              <Stack.Screen
-                name="design-check"
-                options={{ headerShown: true, title: 'Design foundation' }}
-              />
-              <Stack.Screen
-                name="quran-check"
-                options={{ headerShown: true, title: 'Quran corpus' }}
-              />
-            </Stack>
+                The Quran playback engine mounts here too when it is built (M4),
+                above the tabs rather than inside either of the two that use it:
+                Quran and Listen are two entry points to one queue, and a player
+                owned by a tab would become two players. See NAVIGATION.md.
+              */}
+              <Stack screenOptions={{ headerShown: false }}>
+                <Stack.Screen name="(tabs)" />
+                <Stack.Screen
+                  name="design-check"
+                  options={{ headerShown: true, title: 'Design foundation' }}
+                />
+                <Stack.Screen
+                  name="quran-check"
+                  options={{ headerShown: true, title: 'Quran corpus' }}
+                />
+              </Stack>
+            </FirstRun>
           </UserDbProvider>
         </QuranDbProvider>
       </NavigationThemeProvider>
     </GestureHandlerRootView>
   );
+}
+
+/**
+ * The first run (spec §6.12).
+ *
+ * Onboarding replaces the navigator rather than sitting on top of it as a
+ * route, because it is not a destination: there is nothing to navigate back to
+ * before it, and a route would have to be guarded on every tab. It renders
+ * inside both database providers because its last act is a write — the chosen
+ * practices and their intentions (§4.4) — and above the tabs because the five
+ * of them mount eagerly (§6.1), which there is no reason to pay for behind a
+ * screen the user has not finished.
+ *
+ * Skipping counts as finishing. §6.12 rule 1: it never blocks, and the defaults
+ * the first migration seeded are already a working app.
+ */
+function FirstRun({ children }: { children: ReactNode }) {
+  const seen = useOnboardingSeen();
+  const [done, setDone] = useState(false);
+
+  if (seen || done) return <>{children}</>;
+  return <OnboardingFlow onDone={() => setDone(true)} />;
 }

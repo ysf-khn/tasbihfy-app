@@ -12,7 +12,7 @@ Goal: the best Quran / tasbih / prayer app available — fully offline, fast, be
 
 _Last updated 2026-08-31. Milestone detail lives in section 10; this is the short version._
 
-**In the repo now — M1 foundation, partially complete.**
+**In the repo now — M1 and M2 complete.**
 
 - Expo SDK 57 project on the New Architecture, TypeScript strict, expo-router. Dev build only (`npm run prebuild`), never Expo Go.
 - Full section-3 dependency set installed on SDK-compatible versions: Skia 2.6.2, expo-sqlite / audio / notifications / location / sensors / haptics / keep-awake / localization / sharing / file-system, MMKV 4 (with Nitro), `adhan`, react-native-view-shot.
@@ -82,7 +82,7 @@ Every statement in the layer was run against the real database before the app wa
 - **Reading position is stored per surah**, in `src/quran/position.ts`, and written from the same callback. It is in MMKV because the writable user DB of 4.4 does not exist yet; when it does, that module is the only thing that changes. This is a requirement rather than a nicety because the tab bar pops a tab's stack when its tab is re-tapped — see `NAVIGATION.md`.
 - One correction fell out of building it: `arabicTextFeatures` was shaped as a mix of style and component props and had never been used. It is now props-only, and its `allowFontScaling: false` is documented for what it is — the Arabic size slider is this text's size control, and every line height is computed from the chosen size, so OS scaling without it would overlap Nastaleeq's descenders.
 
-**Motivation and onboarding are decided** (6.7, 6.12), taking what is worth taking from Quranly and drawing a line under the rest. Nothing is built yet; the design exists so that M2 does not have to invent it.
+**Motivation and onboarding were decided before M2 was built** (6.7, 6.12), taking what is worth taking from Quranly and drawing a line under the rest, so that the counter and Home did not have to invent it.
 
 - The rule is **count what the user did, never score what it was worth.** Days, pages, juz and prayers are facts and can be shown back honestly. Points, tiers and **accumulated hasanat** are the app assigning spiritual value, which it has no standing to do — and a hasanat total specifically makes letters-per-minute the optimisation target, which is the opposite of what a word-by-word reader with four translations is for.
 - Three things fall out of architecture that already exists and that a generic habit app cannot copy: the habit day runs **Fajr to Fajr** because prayer times are computed on device, so all five prayers share a bucket and Isha at 1 a.m. counts for the night it belonged to; habit **reminders anchor to a prayer** rather than a clock time, so they track the seasons and survive travel for free; and the progress heat view is the **rub el hizb lattice**, one star per day, drawn from the geometry already in `lattice.tsx`.
@@ -90,14 +90,41 @@ Every statement in the layer was run against the real database before the app wa
 - **The one architectural consequence is the activity ledger** in 4.4. Streaks need history, not state, and a last-read pointer cannot say whether someone read yesterday. It costs no milestone — M2 already needs the writable DB for 6.3's per-tap autosave, so this is a schema decided once instead of twice.
 - Onboarding is five screens, never blocks, needs no account, and asks only what a wrong guess makes expensive. It sets which cards Home leads with; **it never changes the tab bar** (6.1).
 
+**The writable user DB and the activity ledger are built** (4.4). `src/user/` is the app's second database — created empty on first launch, the only thing the app writes to, and what a backup or a sync would carry.
+
+- The whole of 4.4 is created in one migration, including the tables no code writes to yet (bookmarks in M3, the prayer log in M5, dua favourites in M6). That is the point of landing it in M2: the schema is decided once, at the milestone that needs the database anyway, rather than three times after the counter, the reader and the prayer log have each invented their own state.
+- **Text primary keys, `updated_at` on every row, and tombstones for deletes.** All three exist for section 7: a union merge for the ledger and last-write-wins for everything else only work if a row means the same thing on every device, and a merge that only unions rows would resurrect every delete.
+- **The rollup is written in the same transaction as the row that changed it**, and a day is recomputed whole rather than adjusted by a delta — bounded by one day, self-healing, and it keeps the ledger the only source of truth. Home reads one row.
+- **`day_key` is the Fajr-to-Fajr day, denormalised at write time.** Until M5 it falls back to 05:00 local; `setDayBoundary` is the single call that makes it exact, and days already written keep the key they were written with, so a timezone change never rewrites a streak.
+- Neither database uses `useSQLiteContext()`, since expo-sqlite's context is global: the corpus is `useQuranDb()` and this is `useUserDb()`. Reactivity comes from SQLite's own change events, so no write has to remember to notify.
+
+**The counter is built** (6.3). The Dhikr tab counts, over the ledger.
+
+- **Tap anywhere, on `onPressIn`.** A counter that waits to see whether a touch becomes a drag feels broken at speed. Every tap writes the session row and its ledger row in one transaction, so a killed app never loses a count and Home is never behind the counter — no debounce and no flush queue, because SQLite is fast enough that either would be inventing a problem.
+- **A sitting is one ledger row whose count grows**, not one row per tap, and **reset closes the sitting rather than zeroing it**, so a completed 33 stays in the day. Deleting a dhikr is a tombstone; the ledger keeps every sitting counted with it.
+- The ring and the completion confetti are drawn in Skia from the app's own geometry (5.3), animated on the UI thread, and both honour reduce-motion. Milestones mark a position in the count and nothing else — see 6.7.
+- **Not built, and deliberately not faked**: volume-button counting needs a native key-event listener that no Expo module provides, and the optional tap sound needs an audio asset that has not been made. What ships is the achievable half of counting with the screen off — the screen is held awake while a sitting is open.
+
+**Home and Progress are built** (6.2, 6.7). Home reads today from the one rolled-up row and renders synchronously, with no skeleton and no effect, which is what the rollup exists for given every tab mounts on a cold start.
+
+- The day is one ring — the share of chosen practices met — over a row per practice showing progress and "best 40 · now 2". Both streak numbers, always. Resume is a first-class slot: the sitting still open and the surah last read.
+- **The lattice year** is one rub el hizb star per day, filled to that day's completion — a fortnight strip on Home, the full year on Progress. Fill is opacity rather than colour, because a ramp through hues would rank days against each other; and the year scrolls rather than shrinks, because 52 columns across a phone gives a 3 dp cell at which the stars stop reading as stars. Both views draw one Skia canvas, not one per day.
+- Progress carries the per-practice streaks, the year, and a stepper for each daily intention. What is absent is the point of the screen: no points, levels, tiers, leaderboard, or hasanat total.
+
+**Onboarding is built, minus its prayer screens** (6.12). Three of the five: the promise, the practice picker, and the daily intention. Location and reminders wait for M5, because both configure a prayer engine that does not exist yet — and asking for notification permission for a reminder the app cannot schedule would spend the one honest moment there is to ask.
+
+- It never blocks: every screen is skippable, the skip is always on screen rather than hidden in a corner, and skipping leaves the defaults the first migration already seeded. Skipping and finishing set the same flag.
+- The picker offers only the practices the app can currently record. Offering one it cannot would put a goal on Home that can never be met, which is the manufactured failure 6.7 refuses; showing it greyed out would be an advertisement in the middle of a first run. Each later milestone adds its own.
+
 **Known gaps, ordered by what blocks the most.**
 
 1. **Nothing has run on a device.** Every check so far is static — typecheck, lint, an Android bundle, and the SQL run against the real database on a desktop. The shell's safe-area assumptions, whether Android tints the two raster tab icons, and every timing number in this section are unverified on hardware. `NAVIGATION.md` lists what to look at first.
 2. **The mini-player has no implementation for Android or iOS < 26.** `NativeTabs.BottomAccessory` is the iOS 26 tab-bar accessory and there is no equivalent elsewhere; since the tab bar's height cannot be measured, a floating bar cannot position itself against it, which leaves composing the player into each tab's stack over shared state. Settle it in M4 — it is the accepted cost of the native tab bar.
 3. Splash and notification icon are still Expo template artwork and need the star-8 mark on evergreen (5.3). The **app icon** is now generated from the Tasbihfy logo by `npm run icons` — note its teal is not the emerald of 5.1, so the icon reads cooler than the app interior.
-4. The reader is the translation view only. The jump drawer (juz/hizb/page navigation, go-to-ayah), bookmarks, tafsir, verse actions, ayah share cards and in-reader audio are all still M3, and verse search has a runtime layer but no screen.
-5. Mushaf page mode (6.11) is specified but unbuilt. Nothing in `data/manifest.ts` fetches a QUL mushaf layout yet, so `quran.db` has no line table and the app has no page numbers. Stage 1 — bundling one layout — is small and unblocks page navigation on its own.
-6. **`app.json` declares `UIBackgroundModes: ["audio"]` while no audio exists yet** — an automatic Apple rejection under Guideline 2.5.4 if submitted before M4. Harmless during development, but see 11.1.
+4. **Volume-button counting and the counter's tap sound are unbuilt** (6.3). The first needs a native key-event listener that no Expo module provides — a config plugin of its own — and the second needs an audio asset that has not been made. Until the volume buttons exist, "count with the screen off" is only the wake lock.
+5. The reader is the translation view only. The jump drawer (juz/hizb/page navigation, go-to-ayah), bookmarks, tafsir, verse actions, ayah share cards and in-reader audio are all still M3, and verse search has a runtime layer but no screen.
+6. Mushaf page mode (6.11) is specified but unbuilt. Nothing in `data/manifest.ts` fetches a QUL mushaf layout yet, so `quran.db` has no line table and the app has no page numbers. Stage 1 — bundling one layout — is small and unblocks page navigation on its own.
+7. **`app.json` declares `UIBackgroundModes: ["audio"]` while no audio exists yet** — an automatic Apple rejection under Guideline 2.5.4 if submitted before M4. Harmless during development, but see 11.1.
 
 ---
 
@@ -607,10 +634,13 @@ Two independent layers; both on by default where possible.
    - Done: the 6.1 tab structure decided and built — five native tabs, one stack each, tab icons generated; consequences recorded in `NAVIGATION.md`.
    - Done: the reader — surah index, ayah cards in all four scripts, translations, transliteration, word-by-word, and the display sheet that switches between them.
    - Nothing remaining. What 6.4 still lacks — bookmarks, tafsir, jump drawer, audio, share cards — is M3 by design.
-2. **M2 — Counter + Home**: dhikr CRUD, counting with haptics, streaks/daily progress, Home dashboard.
-   - **The writable user DB and the activity ledger land here** (4.4), because 6.3 needs the DB anyway for per-tap session autosave. Designing the ledger now rather than after three features have invented their own state is the whole point — see 4.4.
-   - The habit machinery of 6.7 that does not depend on other milestones: per-practice goals, the Fajr-to-Fajr day boundary, streaks, and the lattice year view.
-   - **Onboarding, minus its prayer screens** (6.12): the promise, the practice picker, and the daily intention. The practice picker is what orders Home, so it is needed exactly when Home is built. Location, calculation method and reminders wait for M5, when there is a prayer engine to configure.
+2. **M2 — Counter + Home** _(complete)_: dhikr CRUD, counting with haptics, streaks/daily progress, Home dashboard.
+   - Done: the writable user DB and the activity ledger (4.4), in `src/user/` — the whole of 4.4's table list in one migration, the Fajr-to-Fajr `day_key`, and the rollup written in the same transaction as the row that changed it.
+   - Done: the counter (6.3) — tap-anywhere counting with haptics, the Skia ring and star-8 marker, milestones, confetti, per-tap autosave, dhikr CRUD and the shipped preset set.
+   - Done: the habit machinery of 6.7 that does not depend on other milestones — per-practice goals with asymmetric adaptation, the Fajr-to-Fajr day boundary, streaks derived from the ledger, and the lattice year.
+   - Done: Home and Progress (6.2, 6.7) — the one-row read, per-practice rings and streaks, resume slots, the fortnight strip and the full year.
+   - Done: onboarding minus its prayer screens (6.12) — the promise, the practice picker and the daily intention. Location, calculation method and reminders wait for M5, when there is a prayer engine to configure.
+   - Remaining: volume-button counting and the tap sound (6.3), both listed in section 0's gaps. Everything else in 6.2 that Home still lacks — the prayer countdown, the adhkar suggestion, the hadith of the day — is M5 and M6 by design.
 3. **M3 — Quran complete**: translations, word-by-word, tafsir pack, bookmarks/last-read, in-reader audio with downloads + word highlight, share cards, search, and **stage 1 of mushaf page mode** (6.11) — one bundled layout, so page numbers, page navigation and per-page bookmarks exist without any font download.
    - Reading starts writing to the ledger, which is what makes **khatma tracking** (6.7) possible. Layout stage 1 earns its place here twice over: it is what lets progress read "page 47 of 604" instead of an ayah count.
 4. **M4 — Listen**: full media player (player screen, mini-player, queue, playlists, sleep timer, lock-screen/background, streaming + downloads, optional text panel), reciter artwork set.

@@ -185,3 +185,16 @@ export function emptyTotals(): DayTotals {
  * only the seed.
  */
 export const DEFAULT_PRACTICES: readonly Practice[] = ['read', 'dhikr'];
+
+/**
+ * The practices the app can record **today**, and so the only ones onboarding
+ * offers (§6.12).
+ *
+ * Distinct from `DEFAULT_PRACTICES`, which is what a skipped onboarding
+ * pre-selects out of these. Offering a practice the app cannot yet record
+ * would put a goal on Home that can never be met, which is the manufactured
+ * failure §6.7 refuses; showing it greyed out would be an advertisement in the
+ * middle of a first run. Each milestone adds its own word here: listen in M4,
+ * prayer in M5, adhkar in M6.
+ */
+export const AVAILABLE_PRACTICES: readonly Practice[] = ['read', 'dhikr'];
