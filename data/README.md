@@ -207,7 +207,8 @@ index. Ayah text is never edited, corrected, or reflowed (spec §1 rule 5).
 - **`data/sources/` is gitignored.** The inputs are large and re-downloadable;
   `manifest.ts` is what makes the set reproducible.
 - **`assets/db/quran.db` is a build output that ships in the binary.** The spec
-  wants it versioned. It will be tens of MB, so consider git-lfs before the
-  first commit of a real build.
+  wants it versioned, so it is committed — through **Git LFS**, since it is
+  38.8 MB (see `.gitattributes`). Clone with `git lfs install` done first, or
+  the file arrives as a pointer and the app fails to open it.
 - Respect each resource's attribution terms; they are copied into the
   `attributions` table at build time for the credits screen.

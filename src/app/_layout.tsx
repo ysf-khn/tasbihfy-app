@@ -4,8 +4,10 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect, useMemo } from 'react';
+import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { QuranDbProvider } from '@/quran/db';
 import { fontAssets } from '@/theme/fonts';
 import { ThemeProvider, useTheme } from '@/theme/theme-provider';
 
@@ -55,12 +57,20 @@ function AppShell() {
       <NavigationThemeProvider value={navigationTheme}>
         <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
         {/*
-          NAV STRUCTURE UNCONFIRMED. The spec (§6.1) proposes bottom tabs
-          Home · Quran · Counter · Prayer · More with a persistent mini-player
-          above them, but that is not settled yet — see NAVIGATION.md. Until it
-          is, the root is a plain stack so nothing gets baked in prematurely.
+          The Quran corpus opens above the navigator so any screen can read it
+          without a loading state (spec §9). The fallback is only ever seen on
+          the very first launch, while the 38.8 MB database is copied out of the
+          bundle — after that the open is a few milliseconds.
         */}
-        <Stack screenOptions={{ headerShown: false }} />
+        <QuranDbProvider fallback={<View style={{ flex: 1, backgroundColor: colors.base100 }} />}>
+          {/*
+            NAV STRUCTURE UNCONFIRMED. The spec (§6.1) proposes bottom tabs
+            Home · Quran · Counter · Prayer · More with a persistent mini-player
+            above them, but that is not settled yet — see NAVIGATION.md. Until it
+            is, the root is a plain stack so nothing gets baked in prematurely.
+          */}
+          <Stack screenOptions={{ headerShown: false }} />
+        </QuranDbProvider>
       </NavigationThemeProvider>
     </GestureHandlerRootView>
   );

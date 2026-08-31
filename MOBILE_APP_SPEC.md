@@ -54,14 +54,24 @@ One deviation from 4.2, deliberate: the bundled corpus is **one** database rathe
 
 The IndoPak face is genuinely Nastaleeq, as this section requires: 2.11 em natural line height against 1.76 em for both naskh faces, and a GPOS table four times the size of its GSUB — cursive positioning rather than ligature stacking. That is what `LINE_HEIGHT_NASTALEEQ` at 2.6 exists for. Its internal family name is "AlQuran IndoPak by QuranWBW", which is misleading, so the bundled file is named for what it is.
 
+**The runtime layer over `quran.db` is built** — `src/quran/` now opens, reads and searches the corpus.
+
+- `db.tsx` copies the database out of the bundle on first launch and opens it. The copy is repeated only when the bundled file actually changes: Metro's asset MD5 is the version stamp, compared against the one MMKV recorded at the last successful open, so an app update that ships a new corpus re-copies once and every other launch does not. The connection is opened `PRAGMA query_only` — this file is read-only by contract, and the writable user DB of 4.4 is a different file.
+- The corpus is published through its **own** context, `useQuranDb()`, not expo-sqlite's global one, so the user DB can mount its own provider later without the two being confusable.
+- `queries.ts` is **synchronous**, which is what lets a screen mount with its ayahs already in hand as 9 asks. Sync and async here are a thread choice, not a locality one — expo-sqlite runs `*Sync` on the JS thread and `*Async` on a native background queue; the data is on device either way. Against the real 38.8 MB build: 114 chapters 0.15 ms, all 286 ayahs of Al-Baqarah with text and transliteration 1.3 ms, two translations for the same 1.3 ms, every word of Al-Baqarah 8.6 ms. **These are desktop numbers** (`node:sqlite`, same file) and want 2–4x for a phone; nothing has been profiled on real hardware yet. The budget in question is the 16.7 ms frame, not human perception — a one-off cost at mount is invisible, the same cost mid-scroll is a dropped frame, which is why `getWords` takes verse ids and callers pass the visible window.
+- `search.ts` is asynchronous, so the scan happens off the JS thread while typing continues, and debounced, so ten keystrokes do not issue ten queries. It is the one read whose cost the user controls rather than the schema: a one-letter prefix matches most of the corpus and `ORDER BY bm25` ranks every match before `LIMIT` applies. Queries fold through the same `fold.ts` the indexer used, so a fully vocalised `ٱلصِّرَٰطَ`, a bare `الصرط` and the modern `الصراط` all reach the same six ayahs.
+- Reading preferences (`preferences.ts`) implement 4.2's defaults — IndoPak for PK/IN/BD/LK/NP/AF, Uthmani elsewhere; the bundled translation for the device language. Translations are persisted by manifest **key**, never by `translation_sources.id`, which is assigned at build time and would silently point at a different translation after a rebuild.
+- `/quran-check` is the corpus counterpart to the design-foundation screen at `/`: script picker, stacked translations, word-by-word, and live search, so the data can be checked on a device before the reader in 6.4 is built on it.
+
+Every statement in the layer was run against the real database before the app was wired up, and `expo export --platform android` bundles the 38.8 MB asset and completes.
+
 **Known gaps, ordered by what blocks the most.**
 
-1. Nothing reads `quran.db` yet. Metro treats `.db` as an asset and the database is built, so the runtime open/query layer is the next piece of work.
-2. `assets/db/quran.db` is 38.8 MB and not yet committed. 4.1 wants pipeline outputs versioned — decide git-lfs before the first commit, because converting later means rewriting history.
-3. Navigation structure (6.1) — **unconfirmed**, see below.
-4. Splash and notification icon are still Expo template artwork and need the star-8 mark on evergreen (5.3). The **app icon** is now generated from the Tasbihfy logo by `npm run icons` — note its teal is not the emerald of 5.1, so the icon reads cooler than the app interior.
-5. Per-ayah mushaf page numbers need QUL's mushaf-layout resource, which 4.3 scopes to the v2 page-mode pack.
-6. **`app.json` declares `UIBackgroundModes: ["audio"]` while no audio exists yet** — an automatic Apple rejection under Guideline 2.5.4 if submitted before M4. Harmless during development, but see 11.1.
+1. Navigation structure (6.1) — **unconfirmed**, see below.
+2. Splash and notification icon are still Expo template artwork and need the star-8 mark on evergreen (5.3). The **app icon** is now generated from the Tasbihfy logo by `npm run icons` — note its teal is not the emerald of 5.1, so the icon reads cooler than the app interior.
+3. Nothing renders the corpus as a product screen yet — the reader in 6.4 (ayah cards, jump drawer, bookmarks, last-read) is the next piece of work, and it needs the navigation decision above.
+4. Per-ayah mushaf page numbers need QUL's mushaf-layout resource, which 4.3 scopes to the v2 page-mode pack.
+5. **`app.json` declares `UIBackgroundModes: ["audio"]` while no audio exists yet** — an automatic Apple rejection under Guideline 2.5.4 if submitted before M4. Harmless during development, but see 11.1.
 
 ---
 

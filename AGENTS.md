@@ -76,6 +76,41 @@ Two rules that matter:
   build-time indexer and any runtime query. An unfolded query against the folded index silently
   returns nothing.
 
+## Reading the database at runtime
+
+`src/quran/` is the only code that touches `quran.db`. `npm run start` needs the
+real file present — it is committed through **Git LFS**, so `git lfs install`
+must have run before the clone or the app opens a pointer file.
+
+- **`db.tsx` owns the open.** The 38.8 MB file is copied out of the bundle on
+  first launch and re-copied only when it actually changes: Metro's asset MD5 is
+  the version stamp, checked against the one MMKV recorded at the last
+  successful open. Do not set `forceOverwrite` unconditionally.
+- **The corpus has its own context.** Use `useQuranDb()`, never
+  `useSQLiteContext()` — the writable user DB (spec §4.4) will mount its own
+  provider, and expo-sqlite's context is global.
+- The connection is opened `PRAGMA query_only`. A write against it is a bug, not
+  a feature to enable.
+- **Reads are synchronous, search is not** — a thread choice, not a locality
+  one. expo-sqlite runs `*Sync` inline on the JS thread and `*Async` on a native
+  background queue; everything is on device either way. `queries.ts` is meant to
+  be called during render (spec §9 wants local content on screen without a
+  skeleton): 114 chapters 0.15 ms, Al-Baqarah with two translations 2.6 ms.
+  **Desktop numbers — `node:sqlite`, not a phone; assume 2–4x on device**, and
+  the budget they spend is the 16.7 ms frame, not human perception. The two
+  costly reads are the exceptions: `getWords` takes verse ids so callers pass
+  the visible window, and `searchVerses` is async and debounced because it runs
+  per keystroke and its cost is set by what the user typed — a one-letter prefix
+  ranks most of the corpus.
+- **Search must fold.** Both sides import `src/quran/fold.ts`; an unfolded query
+  against the folded index silently returns nothing. The FTS index is a lookup
+  key only — display text always comes back out of `verse_texts`.
+- **Persist translations by `key`, not `id`.** `translation_sources.id` is
+  assigned at build time; a rebuild can renumber it and a stored id would then
+  point at a different translation.
+- `/quran-check` is a reference screen, like `/` is for the design system. It
+  exercises the whole layer on device and is not a product screen.
+
 ## Fonts
 
 Registered at runtime through `useFonts` in `src/app/_layout.tsx` (not the expo-font config plugin,

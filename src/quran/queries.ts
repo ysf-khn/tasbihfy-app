@@ -1,0 +1,473 @@
+/**
+ * Reads over the bundled corpus (spec §6.4).
+ *
+ * **These are synchronous**, and that is a thread decision, not a locality one:
+ * expo-sqlite runs its `*Sync` methods inline on the JS thread and its `*Async`
+ * methods on a native background queue. Everything here is local either way.
+ *
+ * Spec §9 asks that local content render synchronously and that skeletons
+ * appear only where a download is genuinely pending — which is only possible if
+ * a screen can pull its ayahs during render. Against the real 38.8 MB database:
+ *
+ * | Query                                         | Cost    |
+ * | --------------------------------------------- | ------- |
+ * | all 114 chapters                              | 0.15 ms |
+ * | Al-Baqarah, 286 ayahs, text + transliteration | 1.3 ms  |
+ * | Al-Baqarah, two translations                  | 1.3 ms  |
+ * | every word of Al-Baqarah (~6,100)             | 8.6 ms  |
+ *
+ * **Those are desktop numbers** — `node:sqlite` against this same file, not a
+ * phone. Same SQLite and same query plans, but expect 2–4x on device, so treat
+ * the last row as 20–35 ms until someone profiles it on real hardware.
+ *
+ * Nothing here is anywhere near perceptible as a pause; the budget being spent
+ * is the 16.7 ms frame. A one-off cost at mount is invisible. The same cost
+ * inside a scroll is a dropped frame, which is why `getWords` takes a list of
+ * verse ids rather than a surah: callers fetch the visible window. Search is the
+ * other costly read and is asynchronous for a different reason — see
+ * `search.ts`.
+ *
+ * Every function takes the database explicitly and returns plain data. The
+ * React bindings are in `hooks.ts`.
+ */
+
+import type { SQLiteDatabase } from 'expo-sqlite';
+
+import { foldArabic, foldLatin } from './fold';
+import {
+  ARABIC_SCRIPTS,
+  type ArabicScript,
+  type Attribution,
+  type BuildInfo,
+  type Chapter,
+  type DivisionEntry,
+  type DivisionKind,
+  type RevelationPlace,
+  type SajdahType,
+  type TranslationSource,
+  type Verse,
+  type VerseContent,
+  type VerseTranslation,
+  type Word,
+} from './types';
+
+/** What a verse read needs to know beyond which verses to read. */
+export interface ReadOptions {
+  script: ArabicScript;
+  /**
+   * `translation_sources.id`s to include, in display order. Ids are assigned at
+   * build time — persist `TranslationSource.key` and resolve it, never the id.
+   */
+  translations?: readonly number[];
+}
+
+// --- Row shapes and mapping -------------------------------------------------
+
+type ChapterRow = {
+  id: number;
+  name_simple: string;
+  name_complex: string | null;
+  name_arabic: string;
+  revelation_order: number | null;
+  revelation_place: string | null;
+  verses_count: number;
+  bismillah_pre: number;
+};
+
+function toChapter(row: ChapterRow): Chapter {
+  return {
+    id: row.id,
+    nameSimple: row.name_simple,
+    nameComplex: row.name_complex,
+    nameArabic: row.name_arabic,
+    revelationOrder: row.revelation_order,
+    revelationPlace: (row.revelation_place as RevelationPlace | null) ?? null,
+    versesCount: row.verses_count,
+    bismillahPre: row.bismillah_pre === 1,
+  };
+}
+
+type VerseRow = {
+  id: number;
+  surah: number;
+  ayah: number;
+  verse_key: string;
+  words_count: number | null;
+  juz: number | null;
+  hizb: number | null;
+  rub: number | null;
+  manzil: number | null;
+  ruku: number | null;
+  sajdah_type: string | null;
+};
+
+function toVerse(row: VerseRow): Verse {
+  return {
+    id: row.id,
+    surah: row.surah,
+    ayah: row.ayah,
+    verseKey: row.verse_key,
+    wordsCount: row.words_count ?? 0,
+    juz: row.juz ?? 0,
+    hizb: row.hizb ?? 0,
+    rub: row.rub ?? 0,
+    manzil: row.manzil ?? 0,
+    ruku: row.ruku ?? 0,
+    sajdah: (row.sajdah_type as SajdahType | null) ?? null,
+  };
+}
+
+const VERSE_COLUMNS =
+  'v.id, v.surah, v.ayah, v.verse_key, v.words_count, v.juz, v.hizb, v.rub, v.manzil, v.ruku, v.sajdah_type';
+
+/**
+ * A `WHERE` fragment over `verses v`, reused by the verse read and the
+ * translation read so both describe the same set without materialising a list
+ * of ids in between.
+ */
+type Selection = { where: string; params: (string | number)[] };
+
+function placeholders(count: number): string {
+  return new Array(count).fill('?').join(', ');
+}
+
+// --- Chapters ---------------------------------------------------------------
+
+export function getChapters(db: SQLiteDatabase): Chapter[] {
+  return db.getAllSync<ChapterRow>('SELECT * FROM chapters ORDER BY id').map(toChapter);
+}
+
+export function getChapter(db: SQLiteDatabase, surah: number): Chapter | null {
+  const row = db.getFirstSync<ChapterRow>('SELECT * FROM chapters WHERE id = ?', surah);
+  return row ? toChapter(row) : null;
+}
+
+/** Latin names compare without punctuation, so "fatiha" reaches Al-Fātiĥah. */
+function foldChapterName(name: string): string {
+  return foldLatin(name).replace(/[^a-z0-9 ]/gu, '');
+}
+
+/**
+ * The surah index's search field (spec §6.4). Matching runs in JS over 114 rows
+ * rather than in SQL so the query can be folded the same way search folds —
+ * "fatiha" finds Al-Fātiĥah and الفاتحه finds الفاتحة.
+ */
+export function findChapters(db: SQLiteDatabase, query: string): Chapter[] {
+  const chapters = getChapters(db);
+  const trimmed = query.trim();
+  if (!trimmed) return chapters;
+
+  const number = Number(trimmed);
+  if (Number.isInteger(number) && number >= 1 && number <= 114) {
+    const exact = chapters.find((chapter) => chapter.id === number);
+    if (exact) return [exact];
+  }
+
+  const latin = foldChapterName(trimmed);
+  const arabic = foldArabic(trimmed);
+
+  return chapters.filter((chapter) => {
+    if (arabic && foldArabic(chapter.nameArabic).includes(arabic)) return true;
+    if (!latin) return false;
+    return [chapter.nameSimple, chapter.nameComplex ?? ''].some((name) =>
+      foldChapterName(name).includes(latin)
+    );
+  });
+}
+
+// --- Verses -----------------------------------------------------------------
+
+function readVerses(
+  db: SQLiteDatabase,
+  selection: Selection,
+  { script, translations = [] }: ReadOptions
+): VerseContent[] {
+  const rows = db.getAllSync<VerseRow & { text: string; transliteration: string | null }>(
+    `SELECT ${VERSE_COLUMNS}, vt.text AS text, tl.text AS transliteration
+       FROM verses v
+       JOIN verse_texts vt ON vt.verse_id = v.id AND vt.script = ?
+       LEFT JOIN verse_transliterations tl ON tl.verse_id = v.id
+      WHERE ${selection.where}
+      ORDER BY v.id`,
+    [script, ...selection.params]
+  );
+
+  const byVerse = new Map<number, VerseTranslation[]>();
+  if (translations.length > 0) {
+    const translationRows = db.getAllSync<{
+      verse_id: number;
+      source_id: number;
+      text: string;
+    }>(
+      `SELECT t.verse_id, t.source_id, t.text
+         FROM translations t
+         JOIN verses v ON v.id = t.verse_id
+        WHERE ${selection.where} AND t.source_id IN (${placeholders(translations.length)})`,
+      [...selection.params, ...translations]
+    );
+    for (const row of translationRows) {
+      const list = byVerse.get(row.verse_id) ?? [];
+      list.push({ sourceId: row.source_id, text: row.text });
+      byVerse.set(row.verse_id, list);
+    }
+  }
+
+  return rows.map((row) => ({
+    verse: toVerse(row),
+    text: row.text,
+    transliteration: row.transliteration,
+    // Ordered as the caller asked, not as SQLite returned them: stacked
+    // translations have to keep the reader's chosen order.
+    translations: translations.flatMap((sourceId) => {
+      const found = byVerse.get(row.id)?.find((entry) => entry.sourceId === sourceId);
+      return found ? [found] : [];
+    }),
+  }));
+}
+
+/** A whole surah, or a slice of one. Ayah bounds are inclusive. */
+export function getSurah(
+  db: SQLiteDatabase,
+  surah: number,
+  options: ReadOptions,
+  range?: { fromAyah?: number; toAyah?: number }
+): VerseContent[] {
+  const selection: Selection = { where: 'v.surah = ?', params: [surah] };
+  if (range?.fromAyah !== undefined) {
+    selection.where += ' AND v.ayah >= ?';
+    selection.params.push(range.fromAyah);
+  }
+  if (range?.toAyah !== undefined) {
+    selection.where += ' AND v.ayah <= ?';
+    selection.params.push(range.toAyah);
+  }
+  return readVerses(db, selection, options);
+}
+
+/** One juz, in mushaf order — it crosses surah boundaries. */
+export function getJuz(db: SQLiteDatabase, juz: number, options: ReadOptions): VerseContent[] {
+  return readVerses(db, { where: 'v.juz = ?', params: [juz] }, options);
+}
+
+export function getHizb(db: SQLiteDatabase, hizb: number, options: ReadOptions): VerseContent[] {
+  return readVerses(db, { where: 'v.hizb = ?', params: [hizb] }, options);
+}
+
+/** A single ayah, by `'2:255'` or by verse id. */
+export function getVerse(
+  db: SQLiteDatabase,
+  reference: string | number,
+  options: ReadOptions
+): VerseContent | null {
+  const selection: Selection =
+    typeof reference === 'number'
+      ? { where: 'v.id = ?', params: [reference] }
+      : { where: 'v.verse_key = ?', params: [reference] };
+  return readVerses(db, selection, options)[0] ?? null;
+}
+
+/** Arbitrary ayahs — bookmarks, a share card, a page of search hits. */
+export function getVersesByIds(
+  db: SQLiteDatabase,
+  verseIds: readonly number[],
+  options: ReadOptions
+): VerseContent[] {
+  if (verseIds.length === 0) return [];
+  return readVerses(
+    db,
+    { where: `v.id IN (${placeholders(verseIds.length)})`, params: [...verseIds] },
+    options
+  );
+}
+
+// --- Words ------------------------------------------------------------------
+
+type WordRow = {
+  id: number;
+  verse_id: number;
+  position: number;
+  location: string;
+  text: string;
+  translation: string | null;
+  transliteration: string | null;
+  words_count: number | null;
+};
+
+/**
+ * Words for the given ayahs, grouped by verse id and ordered by position.
+ *
+ * Takes verse ids rather than a surah because the cost scales with the words
+ * read: a screenful is well under a millisecond, all of Al-Baqarah is 8.6 ms.
+ * Fetch the window being rendered.
+ */
+export function getWords(
+  db: SQLiteDatabase,
+  verseIds: readonly number[],
+  script: ArabicScript
+): Map<number, Word[]> {
+  const grouped = new Map<number, Word[]>();
+  if (verseIds.length === 0) return grouped;
+
+  // Chunked to stay clear of SQLite's bound-parameter limit, 999 on older
+  // builds.
+  for (let start = 0; start < verseIds.length; start += 400) {
+    const chunk = verseIds.slice(start, start + 400);
+    const rows = db.getAllSync<WordRow>(
+      `SELECT w.id, w.verse_id, w.position, w.location, wt.text,
+              g.translation, g.transliteration, v.words_count
+         FROM words w
+         JOIN verses v ON v.id = w.verse_id
+         JOIN word_texts wt ON wt.word_id = w.id AND wt.script = ?
+         LEFT JOIN word_glosses g ON g.word_id = w.id
+        WHERE w.verse_id IN (${placeholders(chunk.length)})
+        ORDER BY w.verse_id, w.position`,
+      [script, ...chunk]
+    );
+
+    for (const row of rows) {
+      const list = grouped.get(row.verse_id) ?? [];
+      list.push({
+        id: row.id,
+        verseId: row.verse_id,
+        position: row.position,
+        location: row.location,
+        text: row.text,
+        translation: row.translation,
+        transliteration: row.transliteration,
+        // `words_count` excludes the trailing ayah-number glyph, so anything
+        // past it is that glyph.
+        isEndOfAyah: row.position > (row.words_count ?? row.position),
+      });
+      grouped.set(row.verse_id, list);
+    }
+  }
+
+  return grouped;
+}
+
+// --- Navigation -------------------------------------------------------------
+
+/** Whitelist — the only values ever interpolated into the division query. */
+const DIVISION_COLUMNS: Record<DivisionKind, string> = {
+  juz: 'juz',
+  hizb: 'hizb',
+  rub: 'rub',
+  manzil: 'manzil',
+  ruku: 'ruku',
+};
+
+/**
+ * Where each division starts, for the jump drawer (spec §6.4): 30 juz, 60 hizb,
+ * 240 rub, 7 manzil, 558 ruku.
+ */
+export function getDivisionIndex(db: SQLiteDatabase, kind: DivisionKind): DivisionEntry[] {
+  const column = DIVISION_COLUMNS[kind];
+
+  const rows = db.getAllSync<{
+    id: number;
+    number: number;
+    verse_key: string;
+    surah: number;
+    ayah: number;
+    name_simple: string;
+    name_arabic: string;
+  }>(
+    `SELECT v.id, v.${column} AS number, v.verse_key, v.surah, v.ayah,
+            c.name_simple, c.name_arabic
+       FROM verses v
+       JOIN chapters c ON c.id = v.surah
+      WHERE v.id IN (SELECT MIN(id) FROM verses GROUP BY ${column})
+      ORDER BY number`
+  );
+
+  return rows.map((row) => ({
+    kind,
+    number: row.number,
+    verseId: row.id,
+    verseKey: row.verse_key,
+    surah: row.surah,
+    ayah: row.ayah,
+    surahName: row.name_simple,
+    surahNameArabic: row.name_arabic,
+  }));
+}
+
+export type QuranReference =
+  | { kind: 'verse'; verse: Verse }
+  | { kind: 'chapter'; chapter: Chapter };
+
+const VERSE_REFERENCE = /^(\d{1,3})\s*[:.\-/\s]\s*(\d{1,3})$/u;
+const CHAPTER_REFERENCE = /^(\d{1,3})$/u;
+
+/**
+ * The "go to ayah" quick input (spec §6.4). Accepts `2:255`, `2 255`, `2.255`
+ * and a bare surah number, and returns null unless the reference actually
+ * exists — `2:300` is not an ayah.
+ */
+export function resolveReference(db: SQLiteDatabase, input: string): QuranReference | null {
+  const trimmed = input.trim();
+
+  const verseMatch = VERSE_REFERENCE.exec(trimmed);
+  if (verseMatch) {
+    const row = db.getFirstSync<VerseRow>(
+      `SELECT ${VERSE_COLUMNS} FROM verses v WHERE v.verse_key = ?`,
+      `${Number(verseMatch[1])}:${Number(verseMatch[2])}`
+    );
+    return row ? { kind: 'verse', verse: toVerse(row) } : null;
+  }
+
+  const chapterMatch = CHAPTER_REFERENCE.exec(trimmed);
+  if (chapterMatch) {
+    const chapter = getChapter(db, Number(chapterMatch[1]));
+    return chapter ? { kind: 'chapter', chapter } : null;
+  }
+
+  return null;
+}
+
+// --- Catalogue --------------------------------------------------------------
+
+export function getTranslationSources(db: SQLiteDatabase): TranslationSource[] {
+  return db
+    .getAllSync<{
+      id: number;
+      key: string;
+      slug: string;
+      name: string;
+      language: string;
+      direction: string;
+      qul_url: string;
+    }>('SELECT * FROM translation_sources ORDER BY id')
+    .map((row) => ({
+      id: row.id,
+      key: row.key,
+      slug: row.slug,
+      name: row.name,
+      language: row.language,
+      direction: row.direction === 'rtl' ? 'rtl' : 'ltr',
+      qulUrl: row.qul_url,
+    }));
+}
+
+/** Per-resource credit for the credits screen the licences require (spec §4.1). */
+export function getAttributions(db: SQLiteDatabase): Attribution[] {
+  return db.getAllSync<Attribution>('SELECT key, label, url FROM attributions ORDER BY key');
+}
+
+export function getBuildInfo(db: SQLiteDatabase): BuildInfo {
+  const rows = db.getAllSync<{ key: string; value: string }>('SELECT key, value FROM build_meta');
+  const meta = new Map(rows.map((row) => [row.key, row.value]));
+
+  const scriptList = (value: string | undefined): ArabicScript[] =>
+    (value ?? '')
+      .split(',')
+      .filter((name): name is ArabicScript => ARABIC_SCRIPTS.includes(name as ArabicScript));
+
+  return {
+    schemaVersion: Number(meta.get('schema_version') ?? 0),
+    builtAt: meta.get('built_at') ?? '',
+    scripts: scriptList(meta.get('scripts')),
+    searchScripts: scriptList(meta.get('search_scripts')),
+    sourceCount: Number(meta.get('source_count') ?? 0),
+  };
+}

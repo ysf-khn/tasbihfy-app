@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -59,6 +60,18 @@ export default function FoundationScreen() {
             </Text>
             <HeadingRule />
           </View>
+
+          {/* The other reference screen: the corpus, not the design language. */}
+          <Link
+            href="/quran-check"
+            style={[
+              styles.chip,
+              styles.link,
+              textVariants.label,
+              { color: colors.primary, borderColor: colors.base300 },
+            ]}>
+            Quran corpus check →
+          </Link>
 
           <Panel tone="neutral" lattice="left" style={styles.hero}>
             <View style={styles.heroRow}>
@@ -230,4 +243,5 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
+  link: { alignSelf: 'flex-start' },
 });
