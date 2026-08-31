@@ -82,6 +82,14 @@ Every statement in the layer was run against the real database before the app wa
 - **Reading position is stored per surah**, in `src/quran/position.ts`, and written from the same callback. It is in MMKV because the writable user DB of 4.4 does not exist yet; when it does, that module is the only thing that changes. This is a requirement rather than a nicety because the tab bar pops a tab's stack when its tab is re-tapped — see `NAVIGATION.md`.
 - One correction fell out of building it: `arabicTextFeatures` was shaped as a mix of style and component props and had never been used. It is now props-only, and its `allowFontScaling: false` is documented for what it is — the Arabic size slider is this text's size control, and every line height is computed from the chosen size, so OS scaling without it would overlap Nastaleeq's descenders.
 
+**Motivation and onboarding are decided** (6.7, 6.12), taking what is worth taking from Quranly and drawing a line under the rest. Nothing is built yet; the design exists so that M2 does not have to invent it.
+
+- The rule is **count what the user did, never score what it was worth.** Days, pages, juz and prayers are facts and can be shown back honestly. Points, tiers and **accumulated hasanat** are the app assigning spiritual value, which it has no standing to do — and a hasanat total specifically makes letters-per-minute the optimisation target, which is the opposite of what a word-by-word reader with four translations is for.
+- Three things fall out of architecture that already exists and that a generic habit app cannot copy: the habit day runs **Fajr to Fajr** because prayer times are computed on device, so all five prayers share a bucket and Isha at 1 a.m. counts for the night it belonged to; habit **reminders anchor to a prayer** rather than a clock time, so they track the seasons and survive travel for free; and the progress heat view is the **rub el hizb lattice**, one star per day, drawn from the geometry already in `lattice.tsx`.
+- The app is five practices, so goals and streaks are **per practice** against the user's own minimum — a global streak would be either trivial or punishing. Targets adapt to pace, but asymmetrically: down quickly, up slowly.
+- **The one architectural consequence is the activity ledger** in 4.4. Streaks need history, not state, and a last-read pointer cannot say whether someone read yesterday. It costs no milestone — M2 already needs the writable DB for 6.3's per-tap autosave, so this is a schema decided once instead of twice.
+- Onboarding is five screens, never blocks, needs no account, and asks only what a wrong guess makes expensive. It sets which cards Home leads with; **it never changes the tab bar** (6.1).
+
 **Known gaps, ordered by what blocks the most.**
 
 1. **Nothing has run on a device.** Every check so far is static — typecheck, lint, an Android bundle, and the SQL run against the real database on a desktop. The shell's safe-area assumptions, whether Android tints the two raster tab icons, and every timing number in this section are unverified on hardware. `NAVIGATION.md` lists what to look at first.
@@ -172,13 +180,34 @@ Local-first tables — the app writes here first and always, and sync is layered
 
 - `dhikrs` (name, arabic, transliteration, target, favorite)
 - `dhikr_sessions` (dhikr id, count, started/completed timestamps)
-- `daily_progress` (per-dhikr per-day counts) and derived streaks
 - `prayer_log` (5 prayers/day, tap-to-mark, streak)
 - `quran_bookmarks`, `last_read` (surah + ayah)
 - `dua_favorites`
 - `settings_snapshot` (mirror of MMKV prefs, so a backup restores settings too)
+- `profile` (the practices chosen at onboarding, and their order on Home — 6.12)
+- `goals` (per-practice daily target, its unit, and when it was set)
 
 Every row carries `updated_at`. Merges are last-write-wins per row by timestamp comparison, never whole-table overwrites — this is what makes both restore-from-backup and optional account sync safe.
+
+#### The activity ledger
+
+Progress, streaks and khatma tracking (6.7) all need history, not state. A last-read pointer cannot tell you whether someone read yesterday. So the writable DB is built around an append-only ledger, and the aggregates are rolled up rather than recomputed:
+
+```sql
+activity(id, kind, at, day_key, surah, ayah, count, seconds, source, updated_at)
+daily_summary(day_key, ayahs, pages, seconds, dhikr_count, prayers, practices_met, updated_at)
+```
+
+`kind` is the practice — read, listen, dhikr, adhkar, prayer. `source` is the surface it came from, so the same read is not counted twice when the reader and the player are both open.
+
+Four things about this are decisions, not schema noise:
+
+- **`day_key` is denormalised at write time**, from that day's Fajr (see 6.7 on why the boundary is Fajr rather than midnight). Deriving it at read time would silently re-bucket history the first time a user crosses a timezone, quietly rewriting a streak they earned.
+- **`daily_summary` is a rollup, not a cache to be rebuilt.** Home must render synchronously with no skeleton (section 9), and every tab mounts at launch (6.1) — so Home's stats have to be one row read, never an aggregate over a log that grows for years. It is written in the same transaction as the activity row.
+- **This does not cost a milestone.** M2 already needs the writable DB, because 6.3 has dhikr sessions autosaving on every tap. The ledger is a schema decision made once at that point rather than twice — retrofitting an event log after the counter, the reader and the prayer log have each invented their own state is the expensive version.
+- **Append-only is the easiest thing there is to sync** (section 7): rows are never edited, so the merge is a union rather than a conflict.
+
+The web app's `daily_progress` table is deliberately absent. It is `daily_summary` here, covering every practice rather than dhikr alone.
 
 ---
 
@@ -290,6 +319,8 @@ Three decisions inside that, each with a reason worth keeping:
 
 **Listen is promoted to its own tab**, at the accepted cost of splitting "I want Quran" across two tabs. Listening is a distinct daily habit, often with the screen off, rather than a mode of reading. What keeps the split from fragmenting is that both tabs drive **one** playback engine owned above the tab bar: pressing play in the reader populates the mini-player and stays in the reader, and opening Listen afterwards shows that same session already running.
 
+**Personalisation moves Home, never the shell.** Onboarding (6.12) asks which practices matter to the user, and the answer reorders Home's cards and decides which reminders exist. It does not reorder, hide, add, or preselect a tab. Three reasons, and any one is enough: Android caps the bar at five items so there is no room to vary it, Apple's guidelines want a tab bar stable enough to build a mental model on, and dynamically changing the set remounts the navigator and loses every tab's state. Home is the dashboard and the right place for everything that varies by person; the five destinations are the same for everyone.
+
 A **persistent mini-player bar** sits above the tab bar whenever Quran audio is active (playing or paused) — reciter thumbnail, surah name, play/pause, tap to expand into the full player (6.9). It survives navigation everywhere except inside the reader for the surah currently playing, where the reader's own controls take over. On iOS 26 this is the native tab-bar accessory; elsewhere it is composed manually, which `NAVIGATION.md` records as the open engineering risk of choosing native tabs.
 
 ### 6.2 Home
@@ -297,6 +328,8 @@ A **persistent mini-player bar** sits above the tab bar whenever Quran audio is 
 Required: today strip (dhikr count, streak, resume session), next-prayer countdown + compact timetable, prayer check row, seasonal/time-aware adhkar suggestion (morning adhkar in the morning, nightly recitations after maghrib — reuse the sunset-aware logic), hadith of the day, quick links, nightly recitations checklist card.
 
 Mobile: everything renders from local data instantly; greeting varies with the Islamic time of day; Hijri date shown alongside Gregorian.
+
+**Home is the one screen that differs per person.** The practices chosen at onboarding (6.12) set which cards appear and in what order, and today's progress ring and streak come from the rollup in 4.4 — one row read, because Home renders without a skeleton (section 9) and mounts on every cold start (6.1). Resume is a first-class slot here: reading, listening and adhkar each offer their own, since cutting the friction of *restarting* does more for return visits than any milestone.
 
 ### 6.3 Dhikr counter
 
@@ -349,6 +382,7 @@ Mobile upgrades — this module changes the most:
   Hanafi Asr is the default only in Hanafi-majority countries, and stays user-switchable everywhere. Also expose per-prayer minute adjustments and a high-latitude rule (middle of the night / one-seventh / angle-based) for users above ~48°, where Fajr and Isha otherwise degrade. Show a short in-app note naming the active method — this is the single most common source of "your times are wrong" complaints.
 
 - **Adhan / notification per prayer**: per-prayer toggle, sound choice (full adhan, short tone, silent banner), pre-prayer reminder (e.g. 15 min before). Scheduled as local notifications in a rolling window (iOS caps pending notifications at 64, so schedule ~10 days and refresh on app open / background task).
+- **Habit reminders anchor to a prayer, not to a clock time** — "after Fajr", "after Isha", "before Maghrib" rather than "21:00 daily". This is the single feature that most benefits from computing times on device: the reminder tracks the seasons and survives travel with no work at all, and it arrives when the user is already in a practising frame of mind instead of mid-meeting. They share the same rolling-window scheduler as the prayer notifications and count against the same iOS cap of 64, so both are scheduled together rather than by two subsystems that do not know about each other.
 - Qibla via magnetometer + true-heading correction, with a calibration prompt and an accuracy hint; haptic tick when aligned.
 - Manual-city geocoding needs one online search, then the coordinates are stored and everything is offline thereafter. Multiple saved locations (home / travel) with quick switch.
 
@@ -358,13 +392,68 @@ Required: Hisnul Muslim browser with favorites; a unified "Adhkar" library cover
 
 Mobile: adhkar sessions with built-in repeat counters per item (tap through "3×" items with haptics, auto-advance), and completion feeding the daily streak.
 
-### 6.7 Daily progress
+### 6.7 Progress, habits and motivation
 
-Required: streak, 2-week strip, totals, per-dhikr progress. Mobile: extend to a simple monthly heat view for dhikr + prayer log combined. No leaderboards, no pressure mechanics — streaks and gentle milestones only, in line with the app's tone.
+Settled 2026-08-31, after looking at how Quranly does it — personalised daily targets that adapt to pace, a streak, challenges (Ramadan, Friday recitation, nightly recitation, levelled tiers), and progress counted in verses, pages, time and accumulated hasanat.
+
+This is a product-ethics question as much as a retention one, because the thing being tracked is worship. One rule settles most of it:
+
+> **Count what the user did. Never score what it was worth.**
+
+Pages read, days consistent, juz completed, prayers logged — those are facts about behaviour, and showing them back is honest. Points, levels, tiers and **accumulated hasanat** are the app assigning spiritual value, which it has no standing to do.
+
+The hasanat counter is excluded specifically, and not out of squeamishness. It derives from the hadith of ten rewards per letter, and turning that into a running total makes *letters per minute* the optimisation target — the exact opposite of what a word-by-word reader with four translations and a tafsir pack exists for. It also puts the app in the position of issuing receipts for worship, which is the thing most likely to offend the users who care most.
+
+#### What a day is
+
+**The habit day runs Fajr to Fajr.** Prayer times are computed on device (6.5), so unlike a generic habit app this one can afford a correct boundary rather than midnight. It matters in both directions: all five prayers stay in one bucket, and Isha prayed at 1 a.m. counts for the night it belonged to instead of starting a new day.
+
+This is **not** the same boundary as the Hijri date, which turns at Maghrib and already has sunset-aware logic in 6.2. Two boundaries, two purposes; conflating them is a bug, and the ledger's `day_key` (4.4) is the Fajr one.
+
+#### Per-practice, not global
+
+The app is five practices, not one. A single global streak would be either trivial ("opened the app") or punishing ("did everything"), so each practice the user chose at onboarding carries its own small daily target, and the streak counts days where they met **their own** minimum. Someone who picked only dhikr has a dhikr streak, and nothing on Home implies they are failing at four other things.
+
+Targets adapt to actual pace, as Quranly's do, but **asymmetrically: they fall quickly after a bad week and rise slowly after a good one.** Adaptive difficulty that climbs as eagerly as it drops is how a habit app turns into a source of guilt.
+
+Defaults are deliberately tiny — one page, three minutes, 33 dhikr. The low bar is the actual insight of this category, not the streak.
+
+#### Streaks that do not shame
+
+- Best and current are shown **together, permanently**: "best 40 · now 2". A broken streak is a fact, not a verdict.
+- No loss-aversion notifications. Nothing ever says "don't lose your streak".
+- No streak repair, and certainly none sold — monetising guilt about worship is out of the question.
+- A missed day is not announced. The weekly reflection below is where absence is allowed to be visible, once, quietly.
+
+#### Khatma
+
+The strongest long-horizon motivator, and unlike a badge it is a real religious milestone rather than an invented one. Track progress toward a full completion, with pace ("at this rate, 87 days"), the count of khatmas finished, and the option to run one against a plan. Measured in ayahs until mushaf layout stage 1 lands in M3, in pages after — which is a second reason to keep stage 1 in M3, since "page 47 of 604" is far more legible than an ayah count.
+
+#### Plans and challenges
+
+Mostly a frame over content this spec already has: Friday's Al-Kahf, the nightly Al-Mulk and As-Sajdah, the Al-Ikhlas / Al-Falaq / An-Nas checklist of 6.2 and 6.6, and Ramadan's juz a day. A plan is a small object — a target, a window, and progress against the ledger — and it drives **reading and listening equally**, since 6.9's built-in collections are the same content.
+
+#### The lattice year
+
+The heat view this section always wanted, drawn in the app's own geometry rather than as generic squares: one rub el hizb star per day, filled to the day's completion. `lattice.tsx` already tiles the stars edge-to-edge, so this is the identity of 5.3 doing work no badge can.
+
+#### Milestones named for what they are
+
+First khatma, a juz memorised, a surah completed, 40 days of Fajr. Real markers, not Bronze / Silver / Gold. This extends the existing 25/50/75/100% milestones on the counter (6.3) rather than replacing them.
+
+#### The weekly reflection
+
+A quiet weekly summary — "this week: 4 days, 12 pages, 3 surahs" — instead of daily prompting. Once a week outperforms every day and costs no goodwill, and it is the one place a gap in the record is allowed to be shown.
+
+#### Ruled out, permanently
+
+Leaderboards and friend comparison (riya, and they were already out); loss-aversion notifications; streak repair, paid or otherwise; counting app opens or time-in-app as progress, which optimises for the wrong thing; and any total that claims to measure reward.
 
 ### 6.8 Settings
 
 Everything the web exposes: theme (system/light/dark), Arabic font family + sizes, script, translations, transliteration/verse-number toggles, reciter + audio behavior, vibration, reminder settings — plus notification per-prayer config, download/storage manager, backup & restore (section 7), language, and the credits/licenses screen.
+
+Plus everything onboarding sets, because onboarding is skippable and this is where the people who skipped it must be able to find the same choices (6.12): which practices are on Home and in what order, the daily intention per practice, and the prayer each habit reminder is anchored to. A "start over" that re-runs onboarding belongs here too — it is cheaper than making every individual setting discoverable.
 
 ### 6.9 Listen — the Quran media player
 
@@ -442,6 +531,29 @@ The split matters because the two halves have completely different costs.
 
 Horizontal paging, **right-to-left** — swiping left advances, as in the physical mushaf. Page turn is a flat cross-fade or slide, no page-curl skeuomorphism. Header carries surah, juz, hizb and page; footer carries the page number in the gold double-frame of 5.3. Tap a word for the ayah action sheet (play from here, bookmark, tafsir, share, copy, open in reader), long-press for word-by-word. Playback highlights the current word in place and turns the page when the recitation crosses a page boundary. The jump drawer gains a page input alongside surah, juz and hizb. Sajdah lines are marked in the margin, as the print does.
 
+### 6.12 Onboarding & personalisation
+
+A first run that personalises the app without becoming a wall. Four rules hold whatever else changes:
+
+1. **It never blocks.** Every screen is skippable, and skipping leaves the app fully usable on the defaults 4.2 already infers.
+2. **No account, ever, at any point** (section 9). Nothing here goes off the device.
+3. **It works offline**, like the rest of the app — location is the only step that benefits from a network, and it degrades to a manual city or to being asked later.
+4. **Everything it sets is changeable in Settings** (6.8), and Settings is where it is repeated for people who skipped.
+
+It asks only where a wrong guess is expensive or where the answer changes what the user sees. Five screens:
+
+| Screen | Why it earns a slot |
+| --- | --- |
+| **The promise** | Offline, no ads, no account, no tracking, no data leaving the device. This is a genuine differentiator in this category, and stating it once buys trust for everything after. |
+| **Location → calculation method** | 6.5 calls the method *the single most common source of "your times are wrong" complaints*. Confirming the inferred method costs one screen and prevents the top support issue. **Notification permission is not requested here.** |
+| **What brings you here?** | Multi-select over the five practices. This is the personalisation core: it sets `profile` (4.4), which orders Home's cards and decides which goals and reminders exist. |
+| **Your daily intention** | One small target per chosen practice, defaults deliberately tiny (6.7). Framed as an intention rather than a goal — it is more accurate and it reads as an invitation instead of a contract. |
+| **Reminders** | Anchored to a prayer, not a clock time (6.5). **Notification permission is asked here**, in context, behind the custom explainer section 9 requires — the user has just chosen to be reminded, which is the only honest moment to ask. |
+
+**What is not asked.** Script, translation and reciter stay silently inferred from locale, as 4.2 already specifies. Asking someone to choose between Uthmani and Imlaei before they have seen either is a question they cannot answer. Surface it later as a dismissible card on the reader once they have actually read something, and learn the reciter from what they play rather than asking at all.
+
+**What personalisation actually changes**: the order and presence of Home's cards, which goals exist, which reminders are scheduled, and which adhkar are suggested. It does **not** change the tab bar — see 6.1 for why that line is drawn where it is.
+
 ---
 
 ## 7. Backups & sync
@@ -457,7 +569,8 @@ Two independent layers; both on by default where possible.
 
 ## 8. Widgets & OS integration
 
-- **Widgets (v1.x, soon after launch):** prayer times widget (next prayer + countdown; medium: all five), dhikr streak widget. Android via react-native-android-widget, iOS via WidgetKit target.
+- **Widgets (v1.x, soon after launch):** prayer times widget (next prayer + countdown; medium: all five), and a **today widget** carrying the day's progress and streak from the `daily_summary` rollup of 4.4. Android via react-native-android-widget, iOS via WidgetKit target.
+  A widget is the best retention surface this app has, precisely because it is the opposite of a notification: it is glanceable, it is there because the user chose to put it there, and it never interrupts. It reads one rolled-up row, which is what makes it cheap enough for a widget timeline in the first place. Note the App Group requirement in `src/storage/kv.ts` — the extension needs to reach the same MMKV store, and the same applies to the user DB.
 - **iOS Live Activity** for the next-prayer countdown (v2).
 - **Quick actions** (long-press app icon): New dhikr session, Continue reading, Qibla.
 - **Deep links**: Universal Links / App Links for tasbihfy.com paths (`/quran/<surah>`, `/duas/...`, `/99-names/...`), so shared web links open directly in the app when it is installed.
@@ -476,6 +589,7 @@ Two independent layers; both on by default where possible.
 - Sensible empty states with one clear action (e.g. empty dhikr list offers the classic presets).
 - Confirm-before-destroy for dhikr/session deletion, with undo snackbar where cheap.
 - No account walls, no rating nags in the first week, no notification pre-permission until the user turns something on that needs it (ask in context, with a custom explainer first).
+- **Motivation is counted, never scored** (6.7). The app may show a user what they did; it may never tell them what it was worth. No points, tiers, levels, leaderboards, hasanat totals, loss-aversion streak prompts, or paid streak repair — the last two being dark patterns anywhere, and worse when the habit is worship.
 - Privacy: no third-party analytics SDKs in v1; if analytics later, self-hosted/aggregate only. Location never leaves the device except the manual-city geocode query.
 - Accessibility: VoiceOver/TalkBack labels on the counter and player, dynamic type, reduce-motion honored (confetti becomes a static celebration).
 - Error tone: calm and specific ("Audio for this surah isn't downloaded yet") — never raw errors.
@@ -494,11 +608,20 @@ Two independent layers; both on by default where possible.
    - Done: the reader — surah index, ayah cards in all four scripts, translations, transliteration, word-by-word, and the display sheet that switches between them.
    - Nothing remaining. What 6.4 still lacks — bookmarks, tafsir, jump drawer, audio, share cards — is M3 by design.
 2. **M2 — Counter + Home**: dhikr CRUD, counting with haptics, streaks/daily progress, Home dashboard.
+   - **The writable user DB and the activity ledger land here** (4.4), because 6.3 needs the DB anyway for per-tap session autosave. Designing the ledger now rather than after three features have invented their own state is the whole point — see 4.4.
+   - The habit machinery of 6.7 that does not depend on other milestones: per-practice goals, the Fajr-to-Fajr day boundary, streaks, and the lattice year view.
+   - **Onboarding, minus its prayer screens** (6.12): the promise, the practice picker, and the daily intention. The practice picker is what orders Home, so it is needed exactly when Home is built. Location, calculation method and reminders wait for M5, when there is a prayer engine to configure.
 3. **M3 — Quran complete**: translations, word-by-word, tafsir pack, bookmarks/last-read, in-reader audio with downloads + word highlight, share cards, search, and **stage 1 of mushaf page mode** (6.11) — one bundled layout, so page numbers, page navigation and per-page bookmarks exist without any font download.
+   - Reading starts writing to the ledger, which is what makes **khatma tracking** (6.7) possible. Layout stage 1 earns its place here twice over: it is what lets progress read "page 47 of 604" instead of an ayah count.
 4. **M4 — Listen**: full media player (player screen, mini-player, queue, playlists, sleep timer, lock-screen/background, streaming + downloads, optional text panel), reciter artwork set.
+   - Listening writes to the ledger too, against the same goals — a juz listened to is a juz.
 5. **M5 — Prayer**: adhan-lib calculation, notifications/adhan, qibla, tracker, monthly view.
+   - Completes onboarding (6.12) with its location and calculation-method screen, and adds **habit reminders anchored to prayers** (6.5) on the same scheduler as the adhan notifications, sharing the iOS cap of 64.
+   - The Fajr-to-Fajr day boundary of 6.7 becomes exact here. Until this milestone it falls back to a fixed local hour, which is worth knowing when reading any streak recorded before it.
 6. **M6 — Content library**: duas, adhkar sessions, 99 names, nightly recitations.
+   - **Plans and challenges** (6.7) — Ramadan's juz a day, Friday's Al-Kahf, the nightly recitations — land here, because this is the milestone where the last of their content exists. They are a thin frame over 6.9's collections and this section's checklists, not a new subsystem.
 7. **M7 — Backups, sync, polish**: snapshots, export/import, Better Auth sync, settings, storage manager, accessibility pass, airplane-mode gate.
+   - The **weekly reflection** (6.7), and the pass over onboarding once every practice it offers actually exists. The activity ledger is append-only, so it is the easiest part of sync to get right — rows are never edited and the merge is a union.
 8. **M8 — Launch**: store assets, quick actions, deep links; widgets in the first post-launch update. Work through section 11 before submitting — and note that Play's closed-testing requirement adds **3+ weeks of calendar time** that has to start during M7, not at the end of M8.
 9. **Post-launch**: **stage 2 of mushaf page mode** (6.11) — the glyph-font packs and the page renderer, the first thing to ship after launch because it is what makes the app usable for revision; then voice search (6.10 phase 1), Android Auto / CarPlay, Live Activities, and finally follow-along and memorization mode, both of which sit on top of page rendering.
 

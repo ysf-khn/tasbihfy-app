@@ -67,6 +67,19 @@ index answers `/`. The tabs are empty — each screen is a `Placeholder` naming 
 
 Nothing here has run on a device yet; `NAVIGATION.md` lists what to check first.
 
+## Motivation, streaks and onboarding
+
+Spec §6.7 and §6.12, decided before M2 so the counter and Home do not have to invent it. One rule governs it:
+
+**Count what the user did. Never score what it was worth.** Days, pages, juz and prayers are facts and can be shown back. Points, tiers, levels, leaderboards and **hasanat totals** are out, permanently — as are loss-aversion streak prompts and streak repair.
+
+Four things to know before touching progress, Home, or the writable DB:
+
+- **The habit day runs Fajr to Fajr**, not midnight — prayer times are on device, so the boundary can be correct. This is *not* the Hijri date boundary, which turns at Maghrib. Conflating them is a bug.
+- **Streaks need an activity ledger, not state.** `activity` is append-only and `daily_summary` is rolled up in the same transaction; Home reads one row, because it renders with no skeleton and mounts on every cold start. `day_key` is denormalised at write time or a timezone change silently rewrites history. Schema in §4.4.
+- **Goals are per practice**, against the user's own minimum. There is no global streak.
+- **Personalisation moves Home's cards, never the tab bar.** Five is Android's ceiling, and changing the set remounts the navigator.
+
 ## Design system
 
 Everything visual comes from `src/theme` (spec §5):
