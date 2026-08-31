@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Celebration } from '@/components/dhikr/celebration';
-import { CounterRing } from '@/components/dhikr/counter-ring';
 import { OrnamentDivider } from '@/components/geometry/ornaments';
+import { ProgressRing } from '@/components/ui/progress-ring';
 import { ScreenRoot } from '@/components/ui/screen';
 import { Text } from '@/components/ui/text';
 import { crossedMilestone, isComplete, type Milestone } from '@/dhikr/milestones';
@@ -178,12 +178,12 @@ function Counter({
             ) : null}
           </View>
 
-          <CounterRing size={RING_SIZE} progress={progress}>
+          <ProgressRing size={RING_SIZE} progress={progress} marker>
             <Text style={[styles.count, { color: colors.baseContent }]}>{count}</Text>
             <Text variant="label" style={styles.muted}>
               of {session.target}
             </Text>
-          </CounterRing>
+          </ProgressRing>
 
           {/* Fixed height: a message appearing must not shift the ring under the
               thumb mid-count. */}
