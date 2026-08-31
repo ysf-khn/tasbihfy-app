@@ -10,6 +10,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { QuranDbProvider } from '@/quran/db';
 import { fontAssets } from '@/theme/fonts';
 import { ThemeProvider, useTheme } from '@/theme/theme-provider';
+import { UserDbProvider } from '@/user/db';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -64,26 +65,39 @@ function AppShell() {
         */}
         <QuranDbProvider fallback={<View style={{ flex: 1, backgroundColor: colors.base100 }} />}>
           {/*
-            The root stack holds one route that matters — `(tabs)`, the five-tab
-            shell of §6.1 — plus the two developer reference screens, which are
-            pushed *over* the tab bar because they are not destinations.
+            The writable user database (§4.4) — counts, goals, the activity
+            ledger. Nested inside the corpus rather than beside it because both
+            publish through their own context and the inner one wins
+            `useSQLiteContext()`; keeping the writable database innermost means
+            a stray `useSQLiteContext()` reaches the database that is safe to
+            write to rather than the read-only corpus.
 
-            The Quran playback engine mounts here too when it is built (M4),
-            above the tabs rather than inside either of the two that use it:
-            Quran and Listen are two entry points to one queue, and a player
-            owned by a tab would become two players. See NAVIGATION.md.
+            Its fallback is a frame at most: there is nothing to copy, and the
+            first-launch migration creates empty tables.
           */}
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="(tabs)" />
-            <Stack.Screen
-              name="design-check"
-              options={{ headerShown: true, title: 'Design foundation' }}
-            />
-            <Stack.Screen
-              name="quran-check"
-              options={{ headerShown: true, title: 'Quran corpus' }}
-            />
-          </Stack>
+          <UserDbProvider fallback={<View style={{ flex: 1, backgroundColor: colors.base100 }} />}>
+            {/*
+              The root stack holds one route that matters — `(tabs)`, the five-tab
+              shell of §6.1 — plus the two developer reference screens, which
+              are pushed *over* the tab bar because they are not destinations.
+
+              The Quran playback engine mounts here too when it is built (M4),
+              above the tabs rather than inside either of the two that use it:
+              Quran and Listen are two entry points to one queue, and a player
+              owned by a tab would become two players. See NAVIGATION.md.
+            */}
+            <Stack screenOptions={{ headerShown: false }}>
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen
+                name="design-check"
+                options={{ headerShown: true, title: 'Design foundation' }}
+              />
+              <Stack.Screen
+                name="quran-check"
+                options={{ headerShown: true, title: 'Quran corpus' }}
+              />
+            </Stack>
+          </UserDbProvider>
         </QuranDbProvider>
       </NavigationThemeProvider>
     </GestureHandlerRootView>
