@@ -40,4 +40,13 @@ export const KV_KEYS = {
    */
   quranPositions: 'quran.positions',
   quranLastRead: 'quran.lastRead',
+
+  /**
+   * Counter preferences — see `src/dhikr/preferences.ts`. Not in the writable
+   * user DB with the counts themselves: these change how the counter *feels*,
+   * not what it recorded, and §4.4 keeps a settings mirror for backups anyway.
+   */
+  dhikrHaptics: 'dhikr.haptics',
+  dhikrKeepAwake: 'dhikr.keepAwake',
+  dhikrLastOpened: 'dhikr.lastOpened',
 } as const;
