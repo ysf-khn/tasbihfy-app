@@ -12,13 +12,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import { SCRIPTS, SOURCES, TRANSLATION_META, type Script } from '../manifest.ts';
+import { MUSHAF_META, SCRIPTS, SOURCES, TRANSLATION_META, type Script } from '../manifest.ts';
 import { discover, formatBytes, resolve, type Resolution } from './lib/sources.ts';
 import { foldArabic, foldLatin, stripMarkup } from '../../src/quran/fold.ts';
 
 const OUTPUT = process.env.QUL_OUTPUT ?? 'assets/db/quran.db';
 /** Bump when the schema changes so the app knows to re-copy the asset. */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const argv = new Set(process.argv.slice(2));
 const allowPartial = argv.has('--allow-partial');
@@ -185,6 +185,50 @@ out.exec(`
     translation,
     tokenize = "unicode61 remove_diacritics 2"
   );
+
+  -- Mushaf page layout, stage 1 (spec §6.11): the line table only. The
+  -- per-page glyph fonts that make a page look printed are a download (§4.3).
+  CREATE TABLE mushaf_layouts (
+    id             INTEGER PRIMARY KEY,
+    key            TEXT NOT NULL UNIQUE,   -- the manifest key, safe to persist
+    slug           TEXT NOT NULL UNIQUE,
+    name           TEXT NOT NULL,
+    short_name     TEXT NOT NULL,
+    pages_count    INTEGER NOT NULL,
+    lines_per_page INTEGER NOT NULL,
+    font_name      TEXT,
+    qul_url        TEXT NOT NULL,
+    is_default     INTEGER NOT NULL DEFAULT 0
+  );
+
+  -- One row per LINE, not per page. line_type is 'ayah', 'surah_name' or
+  -- 'basmallah': ayah lines carry a word range and no surah, surah-name lines
+  -- carry the surah and no range, basmallah lines carry neither.
+  --
+  -- first_word_id / last_word_id are QUL word_index values, which is exactly
+  -- what words.id already holds — so the layout joins onto the corpus with no
+  -- id mapping, and onto the audio segment timestamps for free.
+  CREATE TABLE mushaf_lines (
+    layout_id     INTEGER NOT NULL,
+    page          INTEGER NOT NULL,
+    line          INTEGER NOT NULL,
+    line_type     TEXT    NOT NULL,
+    is_centered   INTEGER NOT NULL DEFAULT 0,
+    first_word_id INTEGER,
+    last_word_id  INTEGER,
+    surah         INTEGER,
+    PRIMARY KEY (layout_id, page, line)
+  ) WITHOUT ROWID;
+
+  -- Derived, not stored on verses: a verse's page is the page of the line
+  -- holding its first word, and two layouts genuinely disagree about it. This
+  -- table is that derivation done once at build time rather than per read.
+  CREATE TABLE verse_pages (
+    layout_id INTEGER NOT NULL,
+    verse_id  INTEGER NOT NULL,
+    page      INTEGER NOT NULL,
+    PRIMARY KEY (layout_id, verse_id)
+  ) WITHOUT ROWID;
 
   -- Attribution for the in-app credits screen (spec §4.1).
   CREATE TABLE attributions (
@@ -506,6 +550,106 @@ const translationTextByVerse = new Map<number, string[]>();
   }
 }
 
+// --- Mushaf page layout (spec §6.11, stage 1) -------------------------------
+
+const loadedLayouts: string[] = [];
+
+{
+  let layoutId = 0;
+  const insertLayout = out.prepare(
+    `INSERT INTO mushaf_layouts
+       (id, key, slug, name, short_name, pages_count, lines_per_page, font_name, qul_url, is_default)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertLine = out.prepare(
+    `INSERT INTO mushaf_lines
+       (layout_id, page, line, line_type, is_centered, first_word_id, last_word_id, surah)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  for (const spec of SOURCES.filter((s) => s.kind === 'mushaf_layout')) {
+    const db = openSource(resolutions, spec.key);
+    if (!db) continue;
+    const meta = MUSHAF_META[spec.key];
+    if (!meta) throw new Error(`no MUSHAF_META entry for ${spec.key}`);
+
+    const info = (readAll(db, firstTable(db, /^info$/i))[0] ?? {}) as Row;
+    const infoPick = picker(info);
+    const pagesCol = infoPick([/number_of_pages/i, /pages/i], 'number_of_pages');
+    const linesCol = infoPick([/lines_per_page/i, /lines/i], 'lines_per_page');
+    let fontName: string | null = null;
+    try {
+      fontName = String(info[infoPick([/font_name/i], 'font_name')] ?? '') || null;
+    } catch {
+      fontName = null;
+    }
+
+    const rows = readAll(db, firstTable(db, /^pages$/i));
+    const pick = picker(rows[0]);
+    const pageCol = pick([/^page_number$/i, /^page$/i], 'page_number');
+    const lineCol = pick([/^line_number$/i, /^line$/i], 'line_number');
+    const typeCol = pick([/^line_type$/i, /^type$/i], 'line_type');
+    const centredCol = pick([/is_centered/i, /centered/i], 'is_centered');
+    const firstCol = pick([/first_word_id/i], 'first_word_id');
+    const lastCol = pick([/last_word_id/i], 'last_word_id');
+    const surahCol = pick([/^surah_number$/i, /^surah$/i], 'surah_number');
+
+    layoutId++;
+    const id = layoutId;
+    tx(() => {
+      insertLayout.run(
+        id,
+        spec.key,
+        meta.slug,
+        meta.name,
+        meta.shortName,
+        Number(info[pagesCol]),
+        Number(info[linesCol]),
+        fontName,
+        spec.url,
+        meta.isDefault ? 1 : 0
+      );
+      for (const row of rows) {
+        insertLine.run(
+          id,
+          Number(row[pageCol]),
+          Number(row[lineCol]),
+          String(row[typeCol]),
+          row[centredCol] ? 1 : 0,
+          row[firstCol] == null ? null : Number(row[firstCol]),
+          row[lastCol] == null ? null : Number(row[lastCol]),
+          row[surahCol] == null ? null : Number(row[surahCol])
+        );
+      }
+    });
+    counts[`layout:${meta.slug}`] = rows.length;
+    loadedLayouts.push(spec.key);
+    db.close();
+  }
+
+  // Derive the page of every ayah, once. The page is the one whose ayah line
+  // holds the verse's *first* word — an ayah that spans a page break belongs
+  // to the page it starts on, which is what "page 47 of 604" has to mean for
+  // a reading position to be stable.
+  if (loadedLayouts.length > 0) {
+    out.exec('CREATE INDEX idx_mushaf_lines_words ON mushaf_lines (layout_id, first_word_id, last_word_id);');
+    const derived = tx(() =>
+      out
+        .prepare(
+          `INSERT INTO verse_pages (layout_id, verse_id, page)
+           SELECT l.layout_id, fw.verse_id, MIN(l.page)
+             FROM (SELECT verse_id, MIN(id) AS word_id FROM words GROUP BY verse_id) fw
+             JOIN mushaf_lines l
+               ON l.line_type = 'ayah'
+              AND fw.word_id BETWEEN l.first_word_id AND l.last_word_id
+            GROUP BY l.layout_id, fw.verse_id`
+        )
+        .run()
+    );
+    counts['layout:verse pages'] = Number(derived.changes);
+  }
+}
+
 // --- Search index --------------------------------------------------------------
 
 {
@@ -565,6 +709,7 @@ out.exec(`
   CREATE INDEX idx_verses_hizb ON verses (hizb);
   CREATE INDEX idx_words_verse ON words (verse_id, position);
   CREATE INDEX idx_translations_verse ON translations (verse_id);
+  CREATE INDEX idx_verse_pages_page ON verse_pages (layout_id, page, verse_id);
 `);
 
 {
@@ -572,6 +717,7 @@ out.exec(`
   meta.run('schema_version', String(SCHEMA_VERSION));
   meta.run('built_at', new Date().toISOString());
   meta.run('scripts', loadedScripts.join(','));
+  meta.run('layouts', loadedLayouts.join(','));
   meta.run('source_count', String(resolutions.filter((r) => r.file).length));
 }
 

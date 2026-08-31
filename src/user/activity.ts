@@ -178,6 +178,19 @@ export function dayTotals(db: SQLiteDatabase, dayKey: DayKey): DayTotals {
     if (!isPractice(row.kind)) continue;
     totals[row.kind] = { count: row.count, seconds: row.seconds, pages: 0 };
   }
+
+  // Pages are a set, not a sum (§6.11): a page re-opened is not a second page.
+  // `reading_pages` holds one row per page touched, so counting rows is the
+  // answer and the ledger never has to carry a page column it could double.
+  const pageRows = db.getAllSync<{ kind: string; pages: number }>(
+    `SELECT kind, COUNT(*) AS pages FROM reading_pages WHERE day_key = ? GROUP BY kind`,
+    dayKey
+  );
+  for (const row of pageRows) {
+    if (!isPractice(row.kind)) continue;
+    totals[row.kind] = { ...totals[row.kind], pages: row.pages };
+  }
+
   return totals;
 }
 
@@ -196,6 +209,14 @@ export function rollupDay(db: SQLiteDatabase, dayKey: DayKey): void {
   const ayahs = totals.read.count + totals.listen.count;
   const seconds = Object.values(totals).reduce((sum, practice) => sum + practice.seconds, 0);
 
+  // Distinct across practices as well as within one: a page read and then
+  // listened to is one page of the mushaf either way.
+  const pages =
+    db.getFirstSync<{ pages: number }>(
+      'SELECT COUNT(DISTINCT page) AS pages FROM reading_pages WHERE day_key = ?',
+      dayKey
+    )?.pages ?? 0;
+
   db.runSync(
     `INSERT INTO daily_summary
        (day_key, ayahs, pages, seconds, dhikr_count, prayers, practices_met, updated_at)
@@ -211,9 +232,10 @@ export function rollupDay(db: SQLiteDatabase, dayKey: DayKey): void {
     [
       dayKey,
       ayahs,
-      // M3. Pages need the mushaf layout of §6.11, which is what turns the
-      // ledger's surah/ayah into a page number.
-      0,
+      // Zero for as long as no page layout is bundled (§6.11 stage 1) — with no
+      // layout there is no page to have read, which is the honest answer rather
+      // than a guess at one.
+      pages,
       seconds,
       totals.dhikr.count,
       totals.prayer.count,
@@ -346,4 +368,5 @@ export const ACTIVITY_TABLES = [
   USER_TABLES.activity,
   USER_TABLES.dailySummary,
   USER_TABLES.goals,
+  USER_TABLES.readingPages,
 ] as const;

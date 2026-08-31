@@ -69,6 +69,104 @@ check(
   0
 );
 
+// --- Mushaf page layout (spec §6.11, stage 1) -------------------------------
+//
+// Skipped rather than failed when no layout is bundled: stage 1 is one
+// downloaded file (`mushaf.qpc_v2`), and a build without it is a usable app
+// with no page numbers, not a broken one.
+
+/** A pre-M3 build has no layout tables at all, which is a skip, not a failure. */
+const hasLayoutTables =
+  one<{ n: number }>(
+    "SELECT COUNT(*) n FROM sqlite_master WHERE type = 'table' AND name = 'mushaf_layouts'"
+  ).n === 1;
+
+const layouts = !hasLayoutTables ? [] : all<{
+  id: number;
+  key: string;
+  short_name: string;
+  pages_count: number;
+  lines_per_page: number;
+}>('SELECT id, key, short_name, pages_count, lines_per_page FROM mushaf_layouts ORDER BY id');
+
+console.log('\nMUSHAF LAYOUT');
+if (!hasLayoutTables) {
+  console.log('  --   this database predates the layout tables — rebuild it with');
+  console.log('       `npm run data:build`.');
+} else if (layouts.length === 0) {
+  console.log('  --   none bundled — page numbers, page navigation and per-page');
+  console.log('       bookmarks are all off. Download the layout in data/README.md.');
+} else {
+  check(
+    'exactly one default layout',
+    one<{ n: number }>('SELECT COUNT(*) n FROM mushaf_layouts WHERE is_default = 1').n,
+    1
+  );
+  for (const layout of layouts) {
+    // The declared page and line counts are the export's own; the point of
+    // checking is that the lines actually written agree with them.
+    check(
+      `${layout.short_name} pages`,
+      one<{ n: number }>('SELECT COUNT(DISTINCT page) n FROM mushaf_lines WHERE layout_id = ?', layout.id).n,
+      layout.pages_count
+    );
+    check(
+      `${layout.short_name} lines per page`,
+      one<{ n: number }>(
+        'SELECT MAX(c) n FROM (SELECT COUNT(*) c FROM mushaf_lines WHERE layout_id = ? GROUP BY page)',
+        layout.id
+      ).n,
+      layout.lines_per_page
+    );
+    check(
+      `${layout.short_name} line types`,
+      one<{ n: number }>(
+        `SELECT COUNT(*) n FROM mushaf_lines
+          WHERE layout_id = ? AND line_type NOT IN ('ayah', 'surah_name', 'basmallah')`,
+        layout.id
+      ).n,
+      0
+    );
+    // A word range that does not resolve to real words would render a blank
+    // line on a page and be invisible until someone turned to it.
+    check(
+      `${layout.short_name} unresolved word ranges`,
+      one<{ n: number }>(
+        `SELECT COUNT(*) n FROM mushaf_lines l
+          WHERE l.layout_id = ? AND l.line_type = 'ayah'
+            AND (l.first_word_id IS NULL OR l.last_word_id IS NULL
+                 OR NOT EXISTS (SELECT 1 FROM words w WHERE w.id = l.first_word_id)
+                 OR NOT EXISTS (SELECT 1 FROM words w WHERE w.id = l.last_word_id))`,
+        layout.id
+      ).n,
+      0
+    );
+    // Every ayah has to be on a page, or a reading position can land nowhere.
+    check(
+      `${layout.short_name} ayahs with a page`,
+      one<{ n: number }>('SELECT COUNT(*) n FROM verse_pages WHERE layout_id = ?', layout.id).n,
+      one<{ n: number }>('SELECT COUNT(*) n FROM verses').n
+    );
+    check(
+      `${layout.short_name} pages run 1..n`,
+      one<{ n: number }>('SELECT MAX(page) n FROM verse_pages WHERE layout_id = ?', layout.id).n,
+      layout.pages_count
+    );
+    // Page numbers must not go backwards as the mushaf is read in order.
+    check(
+      `${layout.short_name} page order`,
+      one<{ n: number }>(
+        `SELECT COUNT(*) n FROM (
+           SELECT page, LAG(page) OVER (ORDER BY verse_id) AS previous
+             FROM verse_pages WHERE layout_id = ?
+         ) WHERE previous IS NOT NULL AND page < previous`,
+        layout.id
+      ).n,
+      0
+    );
+  }
+}
+
 // --- Font coverage ----------------------------------------------------------
 //
 // Which face renders which script. Must stay in step with `arabicFontFamily`

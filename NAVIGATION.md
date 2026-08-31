@@ -55,6 +55,14 @@ These are obligations, not notes. Each one is a thing that breaks if ignored.
    mini-player and leaves the reader alone; opening Listen afterwards shows that
    same session already in progress. Two tabs must never own two players.
 
+   **Built in M3** as `src/audio/player.tsx`. Two details of it are worth
+   knowing before Listen is written on top: the playhead is deliberately *not*
+   React state (word-level highlight needs it ten times a second, and state
+   would re-render every ayah card at that rate — it goes through a tiny
+   external store instead), and the reader's transport bar composes into the
+   Quran tab's own stack rather than floating, which is exactly the shape
+   consequence 2 will have to generalise.
+
 2. **The mini-player has no single implementation, and this is the main
    engineering risk.** `NativeTabs.BottomAccessory` is exactly Apple's
    `UITabBarController.bottomAccessory` — the Apple Music slot — but it is
@@ -144,7 +152,9 @@ src/app/
   (tabs)/
     _layout.tsx            NativeTabs — five triggers, in bar order
     (home)/                a group, so its index answers "/"
-    quran/                 index (surah list), [surah] (reader), display (modal)
+    quran/                 index (surah list), [surah] (reader, both views),
+                           search, bookmarks, downloads,
+                           display / jump / tafsir / share (modals)
     listen/  prayer/  dhikr/
                            each: _layout.tsx -> TabStack, index.tsx
   design-check.tsx         reference screens, pushed over the tab bar
@@ -169,8 +179,10 @@ Four things about that layout are decisions rather than mechanics:
   root stack, so they cover the tab bar. They are developer surfaces, not
   destinations, and Home links to them until it has real content.
 
-Still to come: the playback provider mounts **above** the tabs, in the root
-`_layout.tsx` alongside `QuranDbProvider` (M4).
+The playback provider now mounts **above** the tabs, in the root `_layout.tsx`
+alongside `QuranDbProvider` and `UserDbProvider`, with the §4.3 download manager
+outside it (a job can be started from the player's own "download this surah").
+M4's Listen surface plugs into that provider rather than replacing it.
 
 ## Not yet verified on a device
 

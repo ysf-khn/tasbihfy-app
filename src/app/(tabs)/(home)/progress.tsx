@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { PRACTICE_LABEL, formatGoal, formatStreak, unitNoun } from '@/components/progress/copy';
+import { KhatmaCard } from '@/components/progress/khatma';
 import { LatticeYear } from '@/components/progress/lattice-year';
 import { OrnamentDivider } from '@/components/geometry/ornaments';
 import { ProgressRing } from '@/components/ui/progress-ring';
@@ -35,8 +36,8 @@ const YEAR_DAYS = 364;
  * there is nothing to repair with: a streak is derived from the ledger every
  * time it is read.
  *
- * Still to come: khatma (M3, once reading writes to the ledger), the weekly
- * reflection (M7), and plans (M6).
+ * Khatma landed with M3, when reading started writing to the ledger. Still to
+ * come: the weekly reflection (M7) and plans (M6).
  */
 export default function ProgressScreen() {
   const streaks = useStreaks();
@@ -58,6 +59,8 @@ export default function ProgressScreen() {
         }}
       />
       <ScrollView contentContainerStyle={styles.content}>
+        <KhatmaCard />
+
         <Panel lattice="edges" style={styles.year} padded={false}>
           <Text variant="label" style={styles.yearLabel}>
             The last year

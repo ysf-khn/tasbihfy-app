@@ -25,6 +25,10 @@ function inferKind(tables: DiscoveredFile['tables']): SourceKind | null {
   const has = (name: string) => tables.find((t) => t.name.toLowerCase() === name);
   const columnsOf = (name: string) => has(name)?.columns.map((c) => c.toLowerCase()) ?? [];
 
+  // The mushaf layout export is the only one with an `info` table, and its
+  // `pages` table is one row per *line* rather than per page (spec §6.11).
+  if (has('pages') && has('info')) return 'mushaf_layout';
+
   if (has('verses')) {
     // Both the script export and the ayah-metadata export use `verses`; the
     // metadata one carries a words_count column.

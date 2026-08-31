@@ -33,13 +33,32 @@ export const KV_KEYS = {
   quranWordByWord: 'quran.show.wordByWord',
 
   /**
-   * Where the reader was left, per surah and overall — see
-   * `src/quran/position.ts`. Both are JSON, and both are a convenience rather
-   * than a record: the durable copy belongs in the writable user DB of spec
-   * §4.4, which does not exist yet.
+   * Which mushaf page layout is active, and which of the reader's two views is
+   * showing — see `src/quran/layout.ts`. The layout is stored by manifest
+   * **key**, never by `mushaf_layouts.id`, for the same reason translations are.
    */
-  quranPositions: 'quran.positions',
-  quranLastRead: 'quran.lastRead',
+  quranLayout: 'quran.layout',
+  quranReaderMode: 'quran.readerMode',
+
+  /**
+   * Reader audio preferences — see `src/audio/preferences.ts`. The reciter, the
+   * speed, the repeat mode and whether the reader follows the recitation. What
+   * has actually been *listened to* is in the ledger, not here.
+   */
+  audioReciter: 'audio.reciter',
+  audioSpeed: 'audio.speed',
+  audioRepeat: 'audio.repeat',
+  audioAutoScroll: 'audio.autoScroll',
+  audioWordHighlight: 'audio.wordHighlight',
+
+  /**
+   * Download manager preferences — see `src/packs/` (spec §4.3). "Wi-Fi only"
+   * is a preference about the network, not about the packs, which is why it
+   * lives here and the pack inventory lives on disk.
+   */
+  packsWifiOnly: 'packs.wifiOnly',
+  /** Which tafsir the reader opens by default, by pack id. */
+  tafsirDefault: 'tafsir.default',
 
   /**
    * Counter preferences — see `src/dhikr/preferences.ts`. Not in the writable

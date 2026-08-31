@@ -36,9 +36,10 @@ import {
 /**
  * The tiny defaults of §6.7, one per practice.
  *
- * Read is ten ayahs rather than "one page" because pages do not exist until M3
- * brings the mushaf layout (§6.11) — ten is one page's worth at the corpus
- * average, and the unit changes to `pages` when there is a page to count.
+ * Read is ten ayahs rather than "one page" because a page needs a bundled
+ * mushaf layout (§6.11 stage 1), and a build without one would seed a goal that
+ * could never be met. Ten is one page's worth at the corpus average, and the
+ * unit becomes `pages` in a build that ships a layout.
  */
 export const DEFAULT_GOALS: Record<Practice, { target: number; unit: GoalUnit }> = {
   read: { target: 10, unit: 'ayahs' },

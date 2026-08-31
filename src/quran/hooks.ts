@@ -26,9 +26,14 @@ import {
   getDivisionIndex,
   getHizb,
   getJuz,
+  getLineWords,
+  getMushafPage,
+  getPageFirstVerse,
   getSurah,
   getTranslationSources,
   getVerse,
+  getVersePage,
+  getVersePages,
   getVersesByIds,
   getWords,
   type ReadOptions,
@@ -41,7 +46,10 @@ import type {
   Chapter,
   DivisionEntry,
   DivisionKind,
+  MushafLine,
+  MushafPage,
   TranslationSource,
+  Verse,
   VerseContent,
   Word,
 } from './types';
@@ -128,6 +136,67 @@ export function useWords(
 export function useDivisionIndex(kind: DivisionKind): DivisionEntry[] {
   const db = useQuranDb();
   return useMemo(() => getDivisionIndex(db, kind), [db, kind]);
+}
+
+// --- Mushaf page layout (spec §6.11, stage 1) -------------------------------
+
+/** Which page an ayah starts on. Null with no layout bundled, or no such ayah. */
+export function useVersePage(layoutId: number | null, verseId: number | null): number | null {
+  const db = useQuranDb();
+  return useMemo(
+    () => (layoutId === null || verseId === null ? null : getVersePage(db, layoutId, verseId)),
+    [db, layoutId, verseId]
+  );
+}
+
+/** Pages for a window of ayahs — what the reader header tracks while scrolling. */
+export function useVersePages(
+  layoutId: number | null,
+  verseIds: readonly number[]
+): Map<number, number> {
+  const db = useQuranDb();
+  return useMemo(
+    () => (layoutId === null ? new Map<number, number>() : getVersePages(db, layoutId, verseIds)),
+    [db, layoutId, verseIds]
+  );
+}
+
+export function useMushafPage(layoutId: number | null, page: number): MushafPage | null {
+  const db = useQuranDb();
+  return useMemo(
+    () => (layoutId === null ? null : getMushafPage(db, layoutId, page)),
+    [db, layoutId, page]
+  );
+}
+
+/** Where "go to page 47" lands. */
+export function usePageFirstVerse(layoutId: number | null, page: number): Verse | null {
+  const db = useQuranDb();
+  return useMemo(
+    () => (layoutId === null ? null : getPageFirstVerse(db, layoutId, page)),
+    [db, layoutId, page]
+  );
+}
+
+/**
+ * The words of every ayah line on a page, keyed by line number.
+ *
+ * One read per line rather than one per page, because a line is the unit the
+ * page draws and the ranges do not overlap. A page is fifteen of them at most.
+ */
+export function usePageLineWords(
+  lines: readonly MushafLine[],
+  script: ArabicScript
+): Map<number, Word[]> {
+  const db = useQuranDb();
+  return useMemo(() => {
+    const byLine = new Map<number, Word[]>();
+    for (const line of lines) {
+      if (line.type !== 'ayah') continue;
+      byLine.set(line.line, getLineWords(db, line, script));
+    }
+    return byLine;
+  }, [db, lines, script]);
 }
 
 export function useTranslationSources(): TranslationSource[] {

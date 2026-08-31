@@ -34,6 +34,16 @@ import { useUserDb, useUserQuery } from './db';
 import { DHIKR_TABLES, getDhikr, getDhikrs, getSessionsForDay, openSession } from './dhikrs';
 import { getGoalMap, getGoals, progressFor } from './goals';
 import { getProfilePractices, PROFILE_TABLES } from './profile';
+import {
+  getBookmarkedVerseIds,
+  getBookmarks,
+  getCompletedKhatmas,
+  getCurrentKhatma,
+  BOOKMARK_TABLES,
+  KHATMA_TABLES,
+  type Bookmark,
+  type Khatma,
+} from './quran';
 import { computeStreaks, dayCompletion } from './streaks';
 import type {
   DailySummary,
@@ -206,6 +216,41 @@ export function useDayCompletions(days: number): { dayKey: DayKey; completion: n
       })),
     [summaries, goalCount]
   );
+}
+
+// ---------------------------------------------------------------------------
+// Quran — bookmarks and khatma (§6.4, §6.7)
+// ---------------------------------------------------------------------------
+
+/** Every bookmark, newest first. */
+export function useBookmarks(): Bookmark[] {
+  return useUserQuery(BOOKMARK_TABLES, getBookmarks);
+}
+
+/**
+ * Which of the ayahs on screen are bookmarked — one read for the window rather
+ * than one per card. Pass the visible window, as `useWords` asks for.
+ */
+export function useBookmarkedVerses(verseIds: readonly number[]): Set<number> {
+  return useUserQuery(BOOKMARK_TABLES, (db) => getBookmarkedVerseIds(db, verseIds), [
+    verseIds.join(','),
+  ]);
+}
+
+/**
+ * The khatma in progress, or null before any reading has been recorded.
+ *
+ * Null is a real state and not a hole to fill: nothing starts a khatma but
+ * reading, because §6.7 wants a description of what someone is doing rather
+ * than a commitment they have to make first.
+ */
+export function useCurrentKhatma(): Khatma | null {
+  return useUserQuery(KHATMA_TABLES, getCurrentKhatma);
+}
+
+/** Finished khatmas, most recent first. A real milestone, so they are kept. */
+export function useCompletedKhatmas(): Khatma[] {
+  return useUserQuery(KHATMA_TABLES, getCompletedKhatmas);
 }
 
 // ---------------------------------------------------------------------------

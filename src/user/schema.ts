@@ -43,10 +43,12 @@ export const USER_TABLES = {
   lastRead: 'last_read',
   duaFavorites: 'dua_favorites',
   settings: 'settings_snapshot',
+  readingPages: 'reading_pages',
+  khatma: 'khatma',
 } as const;
 
 /** Bumped by adding a migration below, never by editing one that has shipped. */
-export const USER_SCHEMA_VERSION = 1;
+export const USER_SCHEMA_VERSION = 2;
 
 const MIGRATION_1 = `
 -- §6.3. A dhikr the user counts. The shipped set is seeded below as ordinary
@@ -162,7 +164,7 @@ CREATE TABLE quran_bookmarks (
 CREATE INDEX quran_bookmarks_verse ON quran_bookmarks (verse_id) WHERE deleted_at IS NULL;
 
 -- M3 (§6.4). One row per surah; the most recent of them is Home's resume slot.
--- src/quran/position.ts keeps this in MMKV until then.
+-- src/quran/position.ts writes it.
 CREATE TABLE last_read (
   surah      INTEGER PRIMARY KEY NOT NULL,
   ayah       INTEGER NOT NULL,
@@ -187,6 +189,56 @@ CREATE TABLE settings_snapshot (
 );
 `;
 
+/**
+ * M3 (§6.7, §6.11). What reading writes beyond the ledger row.
+ *
+ * Both tables exist because a page number and a khatma are *coverage*
+ * questions, and the ledger answers volume questions. "How many ayahs today" is
+ * a sum; "which pages" and "how far through the mushaf" are sets, and summing a
+ * set counts a page twice the second time it is opened.
+ */
+const MIGRATION_2 = `
+-- Which mushaf pages a practice touched on a day, one row per page.
+--
+-- The page number is denormalised at write time, exactly as day_key is: a page
+-- is a property of the *layout* (§6.11), so a reader who switches layouts
+-- afterwards must not silently rewrite what they read last month. What the row
+-- records is that a page was read, under whatever mushaf was open at the time.
+--
+-- Empty for as long as no layout is bundled, which is the honest answer: with
+-- no layout there is no page to have read.
+CREATE TABLE reading_pages (
+  day_key    TEXT    NOT NULL,
+  kind       TEXT    NOT NULL,
+  page       INTEGER NOT NULL,
+  at         INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (day_key, kind, page)
+) WITHOUT ROWID;
+
+-- §6.7's khatma: a real religious milestone rather than an invented badge, and
+-- the app's only long-horizon marker.
+--
+-- Coverage is a bitmap rather than a pointer, because a khatma is not a
+-- position: people read out of order, re-read, and pick up where a plan put
+-- them. 6,236 ayahs is 780 bytes and 604 pages is 76, so the exact answer costs
+-- less than the approximate one would. ayahs and pages are the popcounts,
+-- kept in step in the same transaction so nothing has to count bits to render.
+--
+-- Bits are only ever set. §6.7: never un-count anything.
+CREATE TABLE khatma (
+  id             TEXT    PRIMARY KEY NOT NULL,
+  started_at     INTEGER NOT NULL,
+  completed_at   INTEGER,
+  covered_verses BLOB    NOT NULL,
+  covered_pages  BLOB    NOT NULL,
+  ayahs          INTEGER NOT NULL DEFAULT 0,
+  pages          INTEGER NOT NULL DEFAULT 0,
+  updated_at     INTEGER NOT NULL
+);
+CREATE INDEX khatma_open ON khatma (completed_at, started_at DESC);
+`;
+
 /** Ordered by target version; index 0 takes the database from 0 to 1. */
 const MIGRATIONS: readonly ((db: SQLiteDatabase) => void)[] = [
   (db) => {
@@ -194,6 +246,7 @@ const MIGRATIONS: readonly ((db: SQLiteDatabase) => void)[] = [
     seedPresetDhikrs(db);
     seedDefaultProfile(db);
   },
+  (db) => db.execSync(MIGRATION_2),
 ];
 
 function seedPresetDhikrs(db: SQLiteDatabase): void {

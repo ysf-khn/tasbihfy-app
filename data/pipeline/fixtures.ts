@@ -201,5 +201,73 @@ make(
   ]
 );
 
+// --- Mushaf page layout (ExportMushafLayout) --------------------------------
+//
+// One row per LINE, not per page — the shape spec §6.11 is built on. The
+// fixture lays the synthetic corpus out at three ayah lines per page, with a
+// surah-name line and (except for Al-Fatihah, whose basmala is ayah 1) a
+// basmallah line wherever a surah opens, so the builder's page derivation and
+// the reader's page view are both exercised without the real download.
+{
+  const LINES_PER_PAGE = 6;
+  const AYAHS_PER_LINE = 1;
+
+  const lines: unknown[][] = [];
+  let page = 1;
+  let line = 0;
+
+  const push = (
+    lineType: 'ayah' | 'surah_name' | 'basmallah',
+    firstWordId: number | null,
+    lastWordId: number | null,
+    surah: number | null
+  ) => {
+    if (line >= LINES_PER_PAGE) {
+      page++;
+      line = 0;
+    }
+    line++;
+    lines.push([page, line, lineType, lineType !== 'ayah' ? 1 : 0, firstWordId, lastWordId, surah]);
+  };
+
+  const wordsOf = (verseKey: string) => wordRows.filter((w) => w.location.startsWith(`${verseKey}:`));
+
+  for (const [surah, , ,] of SURAHS) {
+    push('surah_name', null, null, surah);
+    if (surah !== 1) push('basmallah', null, null, null);
+
+    const surahVerses = verses.filter((v) => v.surah === surah);
+    for (let index = 0; index < surahVerses.length; index += AYAHS_PER_LINE) {
+      const slice = surahVerses.slice(index, index + AYAHS_PER_LINE);
+      const first = wordsOf(slice[0].key)[0];
+      const lastWords = wordsOf(slice[slice.length - 1].key);
+      push('ayah', first.id, lastWords[lastWords.length - 1].id, null);
+    }
+  }
+
+  const path = join(OUT_DIR, 'mushaf-layout-qpc-v2.db');
+  rmSync(path, { force: true });
+  const db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE info (name TEXT, number_of_pages INTEGER, lines_per_page INTEGER, font_name TEXT);
+    CREATE TABLE pages (page_number INTEGER, line_number INTEGER, line_type TEXT,
+      is_centered INTEGER, first_word_id INTEGER, last_word_id INTEGER, surah_number INTEGER);
+  `);
+  db.prepare('INSERT INTO info (name, number_of_pages, lines_per_page, font_name) VALUES (?, ?, ?, ?)').run(
+    'KFGQPC V2 layout (fixture)',
+    page,
+    LINES_PER_PAGE,
+    'qpc-v2'
+  );
+  const insertLine = db.prepare(
+    `INSERT INTO pages (page_number, line_number, line_type, is_centered, first_word_id, last_word_id, surah_number)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  db.exec('BEGIN');
+  for (const row of lines) insertLine.run(...(row as never[]));
+  db.exec('COMMIT');
+  db.close();
+}
+
 console.log(`Wrote fixture sources to ${OUT_DIR}/`);
 console.log(`Build against them with:\n  QUL_SOURCES=${OUT_DIR} QUL_OUTPUT=.tmp/quran.db npm run data:build`);

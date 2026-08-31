@@ -7,7 +7,9 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { PlaybackProvider } from '@/audio/player';
 import { OnboardingFlow } from '@/onboarding/flow';
+import { PackManagerProvider } from '@/packs/manager';
 import { useOnboardingSeen } from '@/onboarding/state';
 import { QuranDbProvider } from '@/quran/db';
 import { fontAssets } from '@/theme/fonts';
@@ -78,29 +80,40 @@ function AppShell() {
             first-launch migration creates empty tables.
           */}
           <UserDbProvider fallback={<View style={{ flex: 1, backgroundColor: colors.base100 }} />}>
-            <FirstRun>
-              {/*
-                The root stack holds one route that matters — `(tabs)`, the five-tab
-                shell of §6.1 — plus the two developer reference screens, which
-                are pushed *over* the tab bar because they are not destinations.
+            {/*
+              The download manager (§4.3) and the playback engine (§6.9), both
+              above the tabs and in that order — a download job can be started
+              from the player's own "download this surah", so the manager has to
+              be the outer one.
 
-                The Quran playback engine mounts here too when it is built (M4),
-                above the tabs rather than inside either of the two that use it:
-                Quran and Listen are two entry points to one queue, and a player
-                owned by a tab would become two players. See NAVIGATION.md.
-              */}
-              <Stack screenOptions={{ headerShown: false }}>
-                <Stack.Screen name="(tabs)" />
-                <Stack.Screen
-                  name="design-check"
-                  options={{ headerShown: true, title: 'Design foundation' }}
-                />
-                <Stack.Screen
-                  name="quran-check"
-                  options={{ headerShown: true, title: 'Quran corpus' }}
-                />
-              </Stack>
-            </FirstRun>
+              The player is above the tabs rather than inside either of the two
+              that use it: Quran and Listen are two entry points to one queue,
+              and a player owned by a tab would become two players fighting over
+              the speaker. See NAVIGATION.md.
+            */}
+            <PackManagerProvider>
+              <PlaybackProvider>
+                <FirstRun>
+                  {/*
+                    The root stack holds one route that matters — `(tabs)`, the
+                    five-tab shell of §6.1 — plus the two developer reference
+                    screens, which are pushed *over* the tab bar because they
+                    are not destinations.
+                  */}
+                  <Stack screenOptions={{ headerShown: false }}>
+                    <Stack.Screen name="(tabs)" />
+                    <Stack.Screen
+                      name="design-check"
+                      options={{ headerShown: true, title: 'Design foundation' }}
+                    />
+                    <Stack.Screen
+                      name="quran-check"
+                      options={{ headerShown: true, title: 'Quran corpus' }}
+                    />
+                  </Stack>
+                </FirstRun>
+              </PlaybackProvider>
+            </PackManagerProvider>
           </UserDbProvider>
         </QuranDbProvider>
       </NavigationThemeProvider>

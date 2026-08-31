@@ -45,7 +45,14 @@
       ],
       "expo-sqlite",
       "expo-localization",
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": true,
+          "enableBackgroundRecording": false,
+          "recordAudioAndroid": false
+        }
+      ],
       "expo-sharing",
       [
         "expo-location",

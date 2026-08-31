@@ -97,6 +97,8 @@ goals.ts     pure goal logic and reads
 streaks.ts   best and current, derived
 dhikrs.ts    §6.3's saved dhikrs and sittings
 profile.ts   §6.12's practice picker
+quran.ts     §6.4's bookmarks and last-read, the reading runs that go into the
+             ledger, and §6.7's khatma
 hooks.ts     the React surface
 ```
 
@@ -118,6 +120,11 @@ hooks.ts     the React surface
   removes its goal and leaves every past `practices_met` alone.
 - The day boundary is `05:00` local until M5 installs the real Fajr through `setDayBoundary`. Rows
   keep the `day_key` they were written with — that denormalisation is the point.
+- **Volume and coverage are different questions and live in different tables.** "How many ayahs
+  today" is a sum and is `activity`; "which pages" and "how far through the mushaf" are *sets* and
+  are `reading_pages` and `khatma`, because summing a set counts a page twice the second time it is
+  opened. A khatma is a 780-byte bitmap over the 6,236 ayahs rather than a pointer, since people
+  read out of order — and its bits are only ever set.
 
 ## The counter, Home and Progress
 
@@ -216,8 +223,10 @@ must have run before the clone or the app opens a pointer file.
 ## The reader
 
 `src/app/(tabs)/quran/` — the surah index, the reader (`[surah].tsx`), and the
-display sheet, which is a modal route so it opens from either without losing
-its place. Ayah rendering lives in `src/components/quran/ayah-card.tsx`.
+modals, which are modal routes so they open from either the index or mid-surah
+without losing the place. Ayah rendering lives in
+`src/components/quran/ayah-card.tsx`. See also "The reader, in full" below for
+what M3 added.
 
 - **The ayah number is drawn, not read.** `verse_texts` stops at the last word
   of the ayah; QUL keeps the trailing numeral as its own word row. That is why
@@ -234,7 +243,50 @@ its place. Ayah rendering lives in `src/components/quran/ayah-card.tsx`.
   `ReadOptions`.
 - **Reading position is per surah** (`position.ts`), written from that same
   viewability callback and deriving the surah from the verse on screen rather
-  than from the route. It is in MMKV until the writable user DB of §4.4 exists.
+  than from the route. It is now the `last_read` table of §4.4 — a position is
+  something a backup should carry and a sync should merge, and MMKV carries
+  neither.
+
+## Audio and downloadable packs
+
+M3 built both. `src/audio/` is the engine; `src/packs/` is §4.3's download manager.
+
+- **One player, mounted above the tabs** (`src/audio/player.tsx`), because Quran and Listen are two
+  entry points to one queue. M4's Listen surface plugs into it rather than replacing it.
+- **The playhead is not React state.** Word highlight needs it ten times a second; state would
+  re-render every ayah card at that rate. It goes through a small external store, and only the ayah
+  being recited subscribes (`usePlayheadMs`).
+- **One manifest per surah carries both the file URLs and the word timestamps** (`recitation.ts`),
+  fetched once and cached. That is why word highlight works streamed as well as downloaded, and why
+  no reciter's CDN path is hard-coded — they are not all on the same host.
+- **Ayah-level audio, not surah-level.** The reader plays *from* an ayah, repeats one, autoplays to
+  the next and highlights words inside one. M4's continuous listening can use chapter files.
+- **The player claims what it recites.** §4.4's `source` exists so the same ayah is not counted
+  twice: playback records `listen`, and `useReadingRecorder` stands down while it plays.
+- **A pack is built out of many small units and is interrupted between them**, never mid-file. That
+  is why "pause" and "retry" are the same button and why a pack is never corrupt — a tafsir is 114
+  surah-sized steps into a SQLite file, an audio surah is one file per ayah.
+- Downloaded audio should be excluded from OS device backups (§7) and is not: `expo-file-system`
+  exposes no way to set iOS's exclusion attribute. Recorded in `files.ts`, not papered over.
+
+## The reader, in full
+
+`src/app/(tabs)/quran/` — index, reader, and the four modals (`display`, `jump`, `tafsir`,
+`share`) plus `search`, `bookmarks` and `downloads`.
+
+- **Reading writes to the ledger** (`src/quran/reading.ts`), through a dwell: an ayah counts when it
+  has been on screen for `READ_DWELL_MS`. Flicking past forty ayahs records nothing, which is §6.7's
+  *count what the user did, never score what it was worth* applied to a scroll view.
+- **Page mode is the reader's second view, not a second reader** — same route, same last-read
+  pointer, same bookmarks, same engine, and switching lands on the same ayah. Stage 1 draws the
+  printed page's real line breaks using the corpus's own Unicode words; stage 2's glyph fonts are a
+  post-launch pack.
+- **Nothing stores a page.** A page is a property of the layout (§6.11), so bookmarks, last-read and
+  the ledger all store the verse and a page is derived for display.
+- **Reading position lives in the user DB now**, not MMKV. `src/quran/position.ts` is still the only
+  module that knows where, exactly as it promised.
+- The verse action sheet is long-press only. Five permanent buttons under every ayah would make the
+  reader a control panel.
 
 ## Fonts
 

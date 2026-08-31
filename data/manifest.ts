@@ -26,6 +26,8 @@ export type SourceKind =
   | 'transliterations'
   /** table `word_transliteration` (surah_number, ayah_number, word_number, text) */
   | 'word_transliteration'
+  /** tables `info` (name, number_of_pages, lines_per_page, font_name) and `pages` */
+  | 'mushaf_layout'
   | 'meta_chapters'
   | 'meta_verses'
   | 'meta_juz'
@@ -191,6 +193,20 @@ export const SOURCES: SourceSpec[] = [
     required: false,
   },
 
+  // ---- Mushaf page layout (spec §6.11, stage 1) ---------------------------
+  // The line table only — a few hundred KB, and it is what buys page numbers,
+  // page navigation and per-page bookmarks. The per-page *glyph fonts* that
+  // make a page look printed are tens of MB and are a downloadable pack
+  // (§4.3), never a bundled source. See `MUSHAF_META`.
+  {
+    key: 'mushaf.qpc_v2',
+    label: 'KFGQPC V2 layout (1421H print) — 604 pages, 15 lines',
+    url: `${QUL_BASE}/mushaf-layout/10`,
+    kind: 'mushaf_layout',
+    match: [/v2|1421|madani|qpc/i, /./],
+    required: false,
+  },
+
   // ---- Metadata -----------------------------------------------------------
   {
     key: 'meta.surah',
@@ -286,6 +302,31 @@ export const TRANSLATION_META: Record<
     name: 'Kementerian Agama RI',
     language: 'id',
     direction: 'ltr',
+  },
+};
+
+/**
+ * Layout metadata QUL's `info` table does not carry in a form worth trusting.
+ *
+ * `number_of_pages` and `lines_per_page` come out of the export itself and are
+ * checked against these; the key, the display name and the default flag are
+ * ours, because they are what the app persists and shows. Exactly one layout
+ * may be `isDefault`.
+ *
+ * **A page number is a property of the layout, not of the ayah** (spec §6.11).
+ * The layouts genuinely disagree — 15-line Madani is 604 pages, the 13- and
+ * 16-line IndoPak mushafs are neither 604 nor each other — so nothing stores a
+ * page. Positions store the verse key and a page is derived for display.
+ */
+export const MUSHAF_META: Record<
+  string,
+  { slug: string; name: string; shortName: string; isDefault: boolean }
+> = {
+  'mushaf.qpc_v2': {
+    slug: 'qpc-v2',
+    name: 'Madani — KFGQPC V2 (1421H)',
+    shortName: 'Madani',
+    isDefault: true,
   },
 };
 

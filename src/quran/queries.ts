@@ -42,6 +42,10 @@ import {
   type Chapter,
   type DivisionEntry,
   type DivisionKind,
+  type MushafLayout,
+  type MushafLine,
+  type MushafLineType,
+  type MushafPage,
   type RevelationPlace,
   type SajdahType,
   type TranslationSource,
@@ -425,6 +429,225 @@ export function resolveReference(db: SQLiteDatabase, input: string): QuranRefere
   return null;
 }
 
+// --- Mushaf page layout (spec §6.11, stage 1) -------------------------------
+//
+// Every read here returns nothing when no layout is bundled, rather than
+// throwing: stage 1 is one downloaded file, and a build without it is a working
+// app with the page features switched off. Callers branch on `getLayouts()`
+// being empty once, high up, and the reader hides its page controls.
+
+type LayoutRow = {
+  id: number;
+  key: string;
+  slug: string;
+  name: string;
+  short_name: string;
+  pages_count: number;
+  lines_per_page: number;
+  font_name: string | null;
+  qul_url: string;
+  is_default: number;
+};
+
+function toLayout(row: LayoutRow): MushafLayout {
+  return {
+    id: row.id,
+    key: row.key,
+    slug: row.slug,
+    name: row.name,
+    shortName: row.short_name,
+    pagesCount: row.pages_count,
+    linesPerPage: row.lines_per_page,
+    fontName: row.font_name,
+    qulUrl: row.qul_url,
+    isDefault: row.is_default === 1,
+  };
+}
+
+export function getLayouts(db: SQLiteDatabase): MushafLayout[] {
+  return db
+    .getAllSync<LayoutRow>('SELECT * FROM mushaf_layouts ORDER BY is_default DESC, id')
+    .map(toLayout);
+}
+
+/** The layout a stored key names, or the default, or nothing at all. */
+export function getLayout(db: SQLiteDatabase, key?: string | null): MushafLayout | null {
+  const layouts = getLayouts(db);
+  if (layouts.length === 0) return null;
+  return (
+    (key ? layouts.find((layout) => layout.key === key) : undefined) ??
+    layouts.find((layout) => layout.isDefault) ??
+    layouts[0]
+  );
+}
+
+/**
+ * Which page an ayah starts on, in the given layout.
+ *
+ * Derived at build time rather than read time, and derived from the verse's
+ * **first** word — an ayah that spans a page break belongs to the page it
+ * starts on, which is what a stable reading position requires.
+ */
+export function getVersePage(
+  db: SQLiteDatabase,
+  layoutId: number,
+  verseId: number
+): number | null {
+  const row = db.getFirstSync<{ page: number }>(
+    'SELECT page FROM verse_pages WHERE layout_id = ? AND verse_id = ?',
+    [layoutId, verseId]
+  );
+  return row?.page ?? null;
+}
+
+/** Page numbers for a set of ayahs at once — the reader header while scrolling. */
+export function getVersePages(
+  db: SQLiteDatabase,
+  layoutId: number,
+  verseIds: readonly number[]
+): Map<number, number> {
+  const pages = new Map<number, number>();
+  if (verseIds.length === 0) return pages;
+
+  for (let start = 0; start < verseIds.length; start += 400) {
+    const chunk = verseIds.slice(start, start + 400);
+    const rows = db.getAllSync<{ verse_id: number; page: number }>(
+      `SELECT verse_id, page FROM verse_pages
+        WHERE layout_id = ? AND verse_id IN (${placeholders(chunk.length)})`,
+      [layoutId, ...chunk]
+    );
+    for (const row of rows) pages.set(row.verse_id, row.page);
+  }
+  return pages;
+}
+
+/** The first ayah of a page — where "go to page 47" lands. */
+export function getPageFirstVerse(
+  db: SQLiteDatabase,
+  layoutId: number,
+  page: number
+): Verse | null {
+  const row = db.getFirstSync<VerseRow>(
+    `SELECT ${VERSE_COLUMNS} FROM verses v
+       JOIN verse_pages p ON p.verse_id = v.id AND p.layout_id = ?
+      WHERE p.page = ?
+      ORDER BY v.id
+      LIMIT 1`,
+    [layoutId, page]
+  );
+  return row ? toVerse(row) : null;
+}
+
+/**
+ * One page: its lines, and the ayahs they cover.
+ *
+ * The verse list is not the same as the lines' word ranges resolved one by one
+ * — an ayah continued from the previous page appears on this page's first line
+ * without starting here, and the reader still has to render it. So the range is
+ * taken from the first and last word on the page and widened to whole ayahs.
+ */
+export function getMushafPage(
+  db: SQLiteDatabase,
+  layoutId: number,
+  page: number
+): MushafPage | null {
+  const lineRows = db.getAllSync<{
+    page: number;
+    line: number;
+    line_type: string;
+    is_centered: number;
+    first_word_id: number | null;
+    last_word_id: number | null;
+    surah: number | null;
+  }>(
+    `SELECT page, line, line_type, is_centered, first_word_id, last_word_id, surah
+       FROM mushaf_lines
+      WHERE layout_id = ? AND page = ?
+      ORDER BY line`,
+    [layoutId, page]
+  );
+  if (lineRows.length === 0) return null;
+
+  const lines: MushafLine[] = lineRows.map((row) => ({
+    page: row.page,
+    line: row.line,
+    type: row.line_type as MushafLineType,
+    isCentered: row.is_centered === 1,
+    firstWordId: row.first_word_id,
+    lastWordId: row.last_word_id,
+    surah: row.surah,
+  }));
+
+  const wordIds = lines.flatMap((line) =>
+    line.firstWordId !== null && line.lastWordId !== null
+      ? [line.firstWordId, line.lastWordId]
+      : []
+  );
+
+  let verses: { id: number; surah: number; juz: number; hizb: number }[] = [];
+  if (wordIds.length > 0) {
+    verses = db.getAllSync<{ id: number; surah: number; juz: number; hizb: number }>(
+      `SELECT DISTINCT v.id, v.surah, v.juz, v.hizb
+         FROM words w
+         JOIN verses v ON v.id = w.verse_id
+        WHERE w.id BETWEEN ? AND ?
+        ORDER BY v.id`,
+      [Math.min(...wordIds), Math.max(...wordIds)]
+    );
+  }
+
+  return {
+    layoutId,
+    page,
+    lines,
+    verseIds: verses.map((verse) => verse.id),
+    juz: verses[0]?.juz ?? 0,
+    hizb: verses[0]?.hizb ?? 0,
+    // Ordered as the page reads, not as a Set iterates.
+    surahs: verses.reduce<number[]>((list, verse) => {
+      if (list[list.length - 1] !== verse.surah) list.push(verse.surah);
+      return list;
+    }, []),
+  };
+}
+
+/**
+ * The words of one ayah line, in order — what a page line actually draws.
+ *
+ * Stage 1 draws Unicode words from `word_texts`; stage 2 swaps in the page's own
+ * glyph font over the same word ids (§6.11). Callers pass a `Map` from
+ * `getWords` where they already have one, so a page costs a single word read.
+ */
+export function getLineWords(
+  db: SQLiteDatabase,
+  line: MushafLine,
+  script: ArabicScript
+): Word[] {
+  if (line.firstWordId === null || line.lastWordId === null) return [];
+  return db
+    .getAllSync<WordRow>(
+      `SELECT w.id, w.verse_id, w.position, w.location, wt.text,
+              g.translation, g.transliteration, v.words_count
+         FROM words w
+         JOIN verses v ON v.id = w.verse_id
+         JOIN word_texts wt ON wt.word_id = w.id AND wt.script = ?
+         LEFT JOIN word_glosses g ON g.word_id = w.id
+        WHERE w.id BETWEEN ? AND ?
+        ORDER BY w.id`,
+      [script, line.firstWordId, line.lastWordId]
+    )
+    .map((row) => ({
+      id: row.id,
+      verseId: row.verse_id,
+      position: row.position,
+      location: row.location,
+      text: row.text,
+      translation: row.translation,
+      transliteration: row.transliteration,
+      isEndOfAyah: row.position > (row.words_count ?? row.position),
+    }));
+}
+
 // --- Catalogue --------------------------------------------------------------
 
 export function getTranslationSources(db: SQLiteDatabase): TranslationSource[] {
@@ -468,6 +691,7 @@ export function getBuildInfo(db: SQLiteDatabase): BuildInfo {
     builtAt: meta.get('built_at') ?? '',
     scripts: scriptList(meta.get('scripts')),
     searchScripts: scriptList(meta.get('search_scripts')),
+    layouts: (meta.get('layouts') ?? '').split(',').filter(Boolean),
     sourceCount: Number(meta.get('source_count') ?? 0),
   };
 }

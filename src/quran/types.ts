@@ -7,8 +7,9 @@
  * genuinely means the dataset has no value (an ayah with no sajdah, a chapter
  * with no bismillah).
  *
- * What is deliberately absent: mushaf page numbers and tafsir. Both are v2
- * downloadable packs (§4.3), not empty columns here.
+ * What is deliberately absent is tafsir: it is a downloadable pack (§4.3), not
+ * an empty column here. Mushaf page numbers are present but indirect — see
+ * `MushafLayout`, and §6.11 on why no ayah has *a* page.
  */
 
 import type { ArabicScript } from '@/theme/typography';
@@ -139,6 +140,80 @@ export interface DivisionEntry {
   surahNameArabic: string;
 }
 
+// --- Mushaf page layout (spec §6.11, stage 1) -------------------------------
+
+/**
+ * One bundled page layout.
+ *
+ * **A page number is a property of the layout, not of the ayah.** The layouts
+ * genuinely disagree — 15-line Madani is 604 pages, the 13- and 16-line IndoPak
+ * mushafs are neither 604 nor each other — so two people reading the same ayah
+ * in different layouts are on different pages and both are right. Anything that
+ * stores a position (last-read, bookmarks, widgets, deep links) stores the
+ * **verse**, and renders a page number only for display.
+ *
+ * `key` is the manifest key and is safe to persist; `id` is assigned at build
+ * time and is not, for the same reason as `TranslationSource.id`.
+ */
+export interface MushafLayout {
+  id: number;
+  key: string;
+  slug: string;
+  /** `'Madani — KFGQPC V2 (1421H)'`. */
+  name: string;
+  /** `'Madani'` — what fits in a header. */
+  shortName: string;
+  pagesCount: number;
+  linesPerPage: number;
+  /** The glyph font family the *stage 2* pack would supply. Null until then. */
+  fontName: string | null;
+  qulUrl: string;
+  isDefault: boolean;
+}
+
+/**
+ * What a line of a printed page holds.
+ *
+ * `ayah` lines carry a word range and no surah; `surah_name` lines carry the
+ * surah and no range; `basmallah` lines carry neither.
+ */
+export type MushafLineType = 'ayah' | 'surah_name' | 'basmallah';
+
+export interface MushafLine {
+  page: number;
+  line: number;
+  type: MushafLineType;
+  isCentered: boolean;
+  /**
+   * QUL `word_index` values, which is exactly what `words.id` holds — so a line
+   * joins straight onto the corpus, and onto the audio segment timestamps that
+   * key on the same ids. Null on non-ayah lines.
+   */
+  firstWordId: number | null;
+  lastWordId: number | null;
+  surah: number | null;
+}
+
+/**
+ * A page as the reader needs it: its lines, and the ayahs they cover.
+ *
+ * Stage 1 renders these lines as **Unicode text from `verse_texts`**, not as
+ * page glyphs — the glyph fonts are stage 2 (§6.11). That is why this page is
+ * still accessible to a screen reader and still selectable, and why its
+ * justification is the OS's rather than the printer's.
+ */
+export interface MushafPage {
+  layoutId: number;
+  page: number;
+  lines: MushafLine[];
+  /** Verse ids appearing on the page, in mushaf order. */
+  verseIds: number[];
+  juz: number;
+  hizb: number;
+  /** Surahs the page touches, in order. */
+  surahs: number[];
+}
+
 /** A credit line for the in-app credits screen (spec §4.1). */
 export interface Attribution {
   key: string;
@@ -154,5 +229,7 @@ export interface BuildInfo {
   scripts: ArabicScript[];
   /** Scripts whose folded spelling went into the FTS index. */
   searchScripts: ArabicScript[];
+  /** Manifest keys of the page layouts bundled — empty until §6.11 stage 1 ships. */
+  layouts: string[];
   sourceCount: number;
 }

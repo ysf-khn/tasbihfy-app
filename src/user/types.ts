@@ -65,7 +65,12 @@ export interface DailySummary {
   dayKey: DayKey;
   /** Read and listened, summed. See `ActivitySource` on why that is not double counting. */
   ayahs: number;
-  /** Zero until M3 — pages need the mushaf layout of §6.11 to exist. */
+  /**
+   * Distinct mushaf pages touched that day, across every practice — a page read
+   * and then listened to is one page. Zero for as long as no page layout is
+   * bundled (§6.11 stage 1), which is the honest answer: with no layout there
+   * is no page to have read.
+   */
   pages: number;
   seconds: number;
   dhikrCount: number;
@@ -75,7 +80,13 @@ export interface DailySummary {
   updatedAt: number;
 }
 
-/** The units a goal can be set in. `pages` is inert until M3. */
+/**
+ * The units a goal can be set in.
+ *
+ * `pages` only counts once a mushaf layout is bundled (§6.11 stage 1) — a page
+ * goal in a build without one could never be met, which is the manufactured
+ * failure §6.7 refuses.
+ */
 export type GoalUnit = 'ayahs' | 'pages' | 'minutes' | 'count';
 
 /** A per-practice daily target, against the user's own minimum (§6.7). */
@@ -156,7 +167,7 @@ export interface PracticeTotals {
   /** Ayahs, repetitions, sessions or prayers — see `Activity.count`. */
   count: number;
   seconds: number;
-  /** Zero until M3 (§6.11 layout stage 1). */
+  /** Distinct pages, from `reading_pages`. Zero with no layout bundled (§6.11). */
   pages: number;
 }
 

@@ -66,6 +66,24 @@ If you would rather ship a different Urdu, Mufti Taqi Usmani is
 [translation/153](https://qul.tarteel.ai/resources/translation/153) — update
 `manifest.ts` and `TRANSLATION_META` together if you swap any of these.
 
+### Mushaf page layout (1, optional but wanted — spec §6.11 stage 1)
+
+| Resource                        | Link                                              |
+| ------------------------------- | ------------------------------------------------- |
+| KFGQPC V2 layout (1421H print)  | https://qul.tarteel.ai/resources/mushaf-layout/10 |
+
+Take the **SQLite** download. This is the *line table* — 604 pages × 15 lines,
+a few hundred KB — and it is the whole of stage 1: page numbers in the reader
+header, page-based jump navigation, per-page bookmarks, and progress read as
+"page 47 of 604" instead of an ayah count.
+
+The **fonts** that make a page look printed are a different thing entirely:
+hundreds of per-page glyph files, tens of MB per layout, and a downloadable
+pack (spec §4.3), never a bundled source. That is stage 2, post-launch.
+
+A build with no layout is a working app with the page features switched off,
+not a broken one — `data:verify` reports it as a skip.
+
 ### Metadata (8, from one page)
 
 All eight resources at https://qul.tarteel.ai/resources/quran-metadata —
@@ -154,6 +172,8 @@ separate files, as in spec §4.3.
 | `verse_transliterations` | Ayah-level English transliteration                            |
 | `translation_sources`, `translations` | The bundled translations                         |
 | `verse_search`           | FTS5 index, `rowid` = `verses.id`                             |
+| `mushaf_layouts`, `mushaf_lines` | One bundled page layout, one row per line (spec §6.11 stage 1) |
+| `verse_pages`            | Which page each ayah starts on, per layout — derived at build time |
 | `attributions`           | Per-resource credit for the in-app credits screen (spec §4.1) |
 | `build_meta`             | Schema version, build time, which scripts and sources went in |
 
@@ -197,15 +217,19 @@ index. Ayah text is never edited, corrected, or reflowed (spec §1 rule 5).
   - `uthmani` and `uthmani_simple` disagree on word separation in 5 ayahs
     (`بعدما` against `بعد ما`) and on a ya in `12:39` / `12:41`. Both are
     legitimate orthographic variants of the same text.
-- **Page numbers are not populated**, and when they are, **they do not belong on
-  `verses`.** Page number is a property of the mushaf layout, not of the ayah:
-  QUL publishes 12 layouts and they disagree (15-line Madani is 604 pages; the
-  13- and 16-line IndoPak mushafs are neither 604 nor each other). The layout
-  export is a line table — `page_number`, `line_number`, `line_type`,
-  `is_centered`, `first_word_id`, `last_word_id`, `surah_number` — whose word ids
-  are QUL `word_index` values, which is exactly what `words.id` already holds, so
-  it joins onto the corpus with no id mapping. A verse's page is derived from the
-  line whose range contains its first word. Spec §6.11 has the full design.
+- **Page number is a property of the layout, not of the ayah**, which is why
+  there is no `page` column on `verses`. QUL publishes 12 layouts and they
+  disagree (15-line Madani is 604 pages; the 13- and 16-line IndoPak mushafs are
+  neither 604 nor each other), so two people reading the same ayah in different
+  layouts are on different pages and both are right. The layout export is a line
+  table — `page_number`, `line_number`, `line_type`, `is_centered`,
+  `first_word_id`, `last_word_id`, `surah_number` — whose word ids are QUL
+  `word_index` values, which is exactly what `words.id` already holds, so it
+  joins onto the corpus with no id mapping and onto the audio segment timestamps
+  for free. The builder loads it into `mushaf_layouts` and `mushaf_lines`, and
+  derives `verse_pages` once: a verse's page is the page of the line holding its
+  **first** word, so an ayah spanning a page break belongs to the page it starts
+  on. Spec §6.11 has the full design.
 - **Font licences.** KFGQPC Hafs is free to use, copy and distribute but may not
   be modified or sold — fine for bundling, and its EULA should be reproduced on
   the credits screen. Bricolage Grotesque and Amiri are OFL, with their licences

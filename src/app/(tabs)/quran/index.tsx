@@ -1,13 +1,15 @@
 import { Link } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { SurahRow } from '@/components/quran/surah-row';
 import { ScreenHeader, ScreenRoot } from '@/components/ui/screen';
 import { Panel } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
-import { useChapterSearch } from '@/quran/hooks';
+import { useChapterSearch, useVerse, useVersePages } from '@/quran/hooks';
+import { useLayoutSettings } from '@/quran/layout';
 import { useLastRead } from '@/quran/position';
+import { useReadingSettings } from '@/quran/preferences';
 import { withAlpha } from '@/theme/color-utils';
 import { useColors } from '@/theme/theme-provider';
 import { MIN_TOUCH_TARGET, radii, spacing } from '@/theme/tokens';
@@ -50,7 +52,7 @@ export default function SurahIndexScreen() {
             <ScreenHeader
               title="Quran"
               subtitle="114 surahs, four scripts, offline"
-              action={<DisplayButton />}
+              action={<IndexActions />}
             />
             {lastRead ? <ContinueReading surah={lastRead.surah} ayah={lastRead.ayah} /> : null}
             <TextInput
@@ -82,30 +84,63 @@ export default function SurahIndexScreen() {
   );
 }
 
-/** Opens the display sheet. "Aa" is the reader convention for it on both platforms. */
-function DisplayButton() {
+/**
+ * The index's three ways out: search the whole corpus, the bookmarks, and the
+ * reading settings. "Aa" is the reader convention for the last on both
+ * platforms.
+ */
+function IndexActions() {
+  return (
+    <View style={styles.actions}>
+      <IndexButton label="Search the Quran" text="⌕" href="/quran/search" />
+      <IndexButton label="Bookmarks" text="★" href="/quran/bookmarks" />
+      <IndexButton label="Reading settings" text="Aa" href="/quran/display" />
+    </View>
+  );
+}
+
+function IndexButton({ label, text, href }: { label: string; text: string; href: string }) {
   const colors = useColors();
   return (
-    <Link href="/quran/display" asChild>
+    <Link href={href} asChild>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Display settings"
+        accessibilityLabel={label}
         style={({ pressed }) => [
           styles.displayButton,
-          { borderColor: colors.base300, backgroundColor: pressed ? colors.base300 : colors.base200 },
+          {
+            borderColor: colors.base300,
+            backgroundColor: pressed ? colors.base300 : colors.base200,
+          },
         ]}>
         <Text style={{ fontFamily: fontFamily.semibold, fontSize: 16, color: colors.primary }}>
-          Aa
+          {text}
         </Text>
       </Pressable>
     </Link>
   );
 }
 
+/**
+ * The continue-reading card.
+ *
+ * It shows a page number when a layout is bundled (§6.11 stage 1), because
+ * "page 47" is how most people describe where they are — and nothing about the
+ * card *stores* a page: the position is the ayah, and the page is derived for
+ * display.
+ */
 function ContinueReading({ surah, ayah }: { surah: number; ayah: number }) {
   const colors = useColors();
+  const layout = useLayoutSettings();
+  const { script } = useReadingSettings();
+  const readOptions = useMemo(() => ({ script }), [script]);
+
+  const content = useVerse(`${surah}:${ayah}`, readOptions);
+  const verseIds = useMemo(() => (content ? [content.verse.id] : []), [content]);
+  const page = useVersePages(layout.layout?.id ?? null, verseIds).get(content?.verse.id ?? -1);
+
   return (
-    <Link href={{ pathname: '/quran/[surah]', params: { surah } }} asChild push>
+    <Link href={{ pathname: '/quran/[surah]', params: { surah, ayah } }} asChild push>
       <Pressable accessibilityRole="link">
         <Panel tone="neutral" lattice="left" style={styles.resume}>
           <Text variant="caption" style={[styles.resumeLabel, { color: colors.secondary }]}>
@@ -113,6 +148,7 @@ function ContinueReading({ surah, ayah }: { surah: number; ayah: number }) {
           </Text>
           <Text variant="title" style={{ color: colors.neutralContent }}>
             Surah {surah} · ayah {ayah}
+            {page ? ` · page ${page}` : ''}
           </Text>
         </Panel>
       </Pressable>
@@ -137,6 +173,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  actions: { flexDirection: 'row', gap: spacing.sm },
   resume: { gap: spacing.xs },
   resumeLabel: { textTransform: 'uppercase', letterSpacing: 0.6 },
   empty: { padding: spacing.lg, opacity: 0.7 },
