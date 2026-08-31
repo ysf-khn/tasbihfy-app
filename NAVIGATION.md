@@ -1,32 +1,186 @@
-# Navigation — UNCONFIRMED
+# Navigation — DECIDED
 
-The app's navigation structure is **not settled**. Nothing in the codebase should
-assume a final shape until this file says otherwise.
+Settled 2026-08-31. This file is now the record of the decision, not a list of
+open questions. Spec §6.1 says the same thing in product terms.
 
-## Current state
+## The structure
 
-`src/app/_layout.tsx` is a plain `<Stack>` with a single route (`index`, the
-design-foundation reference screen). No tab bar exists yet, deliberately.
+**Five bottom tabs, native tab bar:**
 
-## What the spec proposes (§6.1) — a proposal, not a decision
+```
+┌────────────────────────────────────────────┐
+│  ▶ Al-Mulk · Alafasy          ⏸  ✕        │  mini-player
+├────────────────────────────────────────────┤
+│   ⌂       ☾       ▶       🕌      ✦       │
+│ Home    Quran   Listen  Prayer  Dhikr     │
+└────────────────────────────────────────────┘
+```
 
-- Bottom tabs: **Home · Quran · Counter · Prayer · More**, counter centre and
-  largest, tabs fixed with no scroll-away behaviour.
-- A persistent **mini-player bar** just above the tab bar whenever Quran audio is
-  active, surviving navigation everywhere except inside the reader for the surah
-  currently playing.
+| Tab        | Holds                                                                                      | Spec        |
+| ---------- | ------------------------------------------------------------------------------------------ | ----------- |
+| **Home**   | Today strip, next-prayer countdown, prayer check row, time-aware adhkar suggestion, hadith of the day, nightly checklist, quick links. Also the way in to Progress and, behind a gear, Settings. | §6.2, §6.7, §6.8 |
+| **Quran**  | Surah index, reader in both views — translation and mushaf page — search, bookmarks, jump drawer. | §6.4, §6.11 |
+| **Listen** | Reciter picker, surah track lists, built-in and custom playlists, the full player.           | §6.9        |
+| **Prayer** | Today's times, countdown, monthly timetable, qibla compass, tap-to-log.                       | §6.5        |
+| **Dhikr**  | Counter, adhkar sessions, Hisnul Muslim duas, 99 Names.                                      | §6.3, §6.6  |
 
-## Open questions
+## Why this shape
 
-- Five tabs vs. fewer, with Duas/Adhkar/99 Names living under More or promoted.
-- Whether Listen (§6.9) is a tab of its own or stays inside the Quran tab.
-- Whether the counter earns the centre slot, or Home does.
-- Native tabs (`expo-router/unstable-native-tabs`) vs. the JS `<Tabs>`
-  navigator — the mini-player bar is easier to compose above the JS one.
+- **The counter does not get the centre slot, and there is no centre button.**
+  That layout came from the web app, where the product *was* a tasbih. A large
+  centre action belongs to apps with one dominant repeated action; an all-in-one
+  has none, and tabs are destinations rather than actions.
+- **There is no More tab.** What it would have held splits cleanly: Settings,
+  backup, downloads and credits are configuration and sit behind a gear on Home;
+  Progress is engagement and belongs on Home, which is already the dashboard,
+  with a "see all". Nothing is left over, and a More tab is where features go to
+  die.
+- **Dhikr is one tab, not four.** Counter, adhkar, duas and 99 Names are the same
+  mental category. The web splits them because a web nav bar has room for eight
+  links; nobody thinks of "Hisnul Muslim" and "morning adhkar" as different
+  places.
+- **Listen is its own tab**, promoted out of Quran. The deliberate cost is that
+  "I want Quran" now resolves to two tabs. That is accepted because listening is
+  a distinct daily habit — often with the screen off — rather than a mode of
+  reading. The cost is contained by the first consequence below.
 
-## When it is decided
+## Consequences this decision creates
 
-1. Replace the `<Stack>` in `src/app/_layout.tsx` and move screens under a
-   `src/app/(tabs)/` group.
-2. Delete this file's "UNCONFIRMED" heading and record the decision instead.
-3. Drop the corresponding note from `AGENTS.md`.
+These are obligations, not notes. Each one is a thing that breaks if ignored.
+
+1. **One playback engine, two entry points.** §6.9's shared-engine rule stops
+   being an implementation preference and becomes load-bearing: playback state
+   lives in an app-level provider above the tabs, never in either tab. Pressing
+   play in the reader must **not** navigate to Listen — it populates the
+   mini-player and leaves the reader alone; opening Listen afterwards shows that
+   same session already in progress. Two tabs must never own two players.
+
+2. **The mini-player has no single implementation, and this is the main
+   engineering risk.** `NativeTabs.BottomAccessory` is exactly Apple's
+   `UITabBarController.bottomAccessory` — the Apple Music slot — but it is
+   **iOS 26+ only**. Android and older iOS have no equivalent, so a second
+   mechanism is needed there: either an absolutely-positioned bar in the root
+   layout floating above the native tab bar, or the player composed into each
+   tab's stack over shared state.
+
+   Building the shell narrowed this, and not in the comfortable direction. **The
+   tab bar's height cannot be measured** — the API documents this as a known
+   limitation, because the bar is not always at the bottom (iPad, Vision Pro)
+   and there is no layout callback yet. So the floating-bar option cannot
+   position itself against the bar it floats above, which leaves composing the
+   player into each tab's stack as the likely answer. Note also that
+   `BottomAccessory` renders **two copies** of its content — `regular` and
+   `inline` placements, via `NativeTabs.BottomAccessory.usePlacement()` — and
+   state is not shared between them, so mini-player state must live outside the
+   component regardless. Settle this before M4; it is the reason the JS tab bar
+   was the alternative.
+
+3. **Tab icons ship as raster assets, and §5.3 now says so.** A native tab bar
+   takes SF Symbols, Material symbols, or images — it cannot host a Skia canvas.
+   Where a tab uses the star-8 mark, it is exported from the same geometry by the
+   icon script rather than drawn at runtime, exactly as the app icon already is.
+   In-app the mark stays Skia; only OS-owned chrome gets a raster.
+
+   As built: Home, Quran and Listen take system glyphs on both platforms, and
+   Prayer takes Material's `mosque` on Android. Only two rasters exist —
+   `prayer` (iOS, which has no mosque symbol) and `dhikr` (both, since neither
+   set has a tasbih and the rub el hizb is the better answer anyway) — generated
+   by `scripts/generate-tab-icons.mjs` from `src/components/geometry/star8.ts`,
+   the same numbers the Skia badge draws from. They are black on transparency,
+   because both platforms tint by alpha.
+
+   One thing to check on a device: Expo's docs state that Android renders image
+   icons in their original colours, which would leave the Dhikr icon black in
+   dark mode. Reading `react-native-screens` suggests otherwise — it sets
+   `itemIconTintList` on the `BottomNavigationView`, which tints a bitmap
+   drawable like any other. If the docs turn out to be right, the fallback is a
+   `VectorDrawable` shipped through a config plugin and referenced with the
+   `drawable` prop.
+
+4. **The tabs API is alpha.** `expo-router/unstable-native-tabs` is documented as
+   "subject to change". Pin the expo-router version, and treat the tab layout as
+   something to re-verify on every SDK upgrade rather than assume forward
+   compatibility.
+
+5. **Re-tapping the active tab pops its stack to the root.** That is the correct
+   native behaviour and should stay, which makes §6.4's per-surah reading-position
+   memory a hard requirement rather than a nicety — a reader who taps Quran twice
+   must land back where they were, not at the top of the surah.
+
+   It also constrains every screen's markup: the same gesture scrolls the
+   content to the top, and both that and iOS's automatic content insets only
+   work if the screen's `ScrollView` can be found as its first scrollable. That
+   is why `src/components/ui/screen.tsx` exists and why its wrapper is marked
+   `collapsable={false}` — React Native would otherwise flatten it away.
+
+6. **Five tabs is the ceiling, not a starting point.** Android's tab bar caps at
+   five items, and this is five. A sixth destination cannot become a tab later;
+   it has to fit inside one of these. §6.1 argues nothing needs to, but the
+   decision is now load-bearing rather than a preference.
+
+7. **Every tab mounts at launch.** Native tabs render all screens eagerly and
+   this cannot be turned off — the native bar needs each one available for its
+   transitions. Anything expensive at mount is therefore paid five times on a
+   cold start, whether or not the user opens that tab. The corpus reads in
+   `src/quran/queries.ts` are synchronous by design (§9), so the Quran tab's
+   surah index must stay a cheap read, and the reader's per-ayah work must hang
+   off navigation rather than off mount. Where a tab genuinely cannot be cheap,
+   `useIsFocused` or a first-focus flag defers it.
+
+## Still open
+
+- **The mini-player fallback** for Android and iOS < 26 (consequence 2). The
+  decision here is only that native tabs are worth this cost.
+- ~~The icon set.~~ Settled while building the shell — see consequence 3.
+
+## How it is built
+
+The shell exists as of 2026-08-31. Quran holds the reader; the other four hold a
+placeholder naming the milestone that fills them. The structure is final.
+
+```
+src/app/
+  _layout.tsx              theme, fonts, corpus DB, root stack
+  (tabs)/
+    _layout.tsx            NativeTabs — five triggers, in bar order
+    (home)/                a group, so its index answers "/"
+    quran/                 index (surah list), [surah] (reader), display (modal)
+    listen/  prayer/  dhikr/
+                           each: _layout.tsx -> TabStack, index.tsx
+  design-check.tsx         reference screens, pushed over the tab bar
+  quran-check.tsx
+```
+
+Four things about that layout are decisions rather than mechanics:
+
+- **Home is a group, `(home)`.** Groups contribute no path segment, so
+  `(tabs)/(home)/index.tsx` answers `/` — which the app needs, since that is the
+  URL it opens with — while still being a directory that can hold a stack.
+- **Every tab has its own stack**, four of them rendering the shared `TabStack`
+  component and Quran declaring its own so the display sheet can be a modal. A screen pushed from a tab must stay inside that tab; pushing onto
+  the root stack instead slides it over the tab bar and drops the user out of
+  the shell. Progress and Settings push onto Home's stack for exactly this
+  reason.
+- **Tab order comes from the trigger order, not the file system.** Expo Router
+  sorts a layout's screens by the order its children are declared, so the bar
+  reads Home · Quran · Listen · Prayer · Dhikr rather than alphabetically. A
+  route in `(tabs)/` with no trigger is not shown at all.
+- **The reference screens sit outside the tab group** and are pushed onto the
+  root stack, so they cover the tab bar. They are developer surfaces, not
+  destinations, and Home links to them until it has real content.
+
+Still to come: the playback provider mounts **above** the tabs, in the root
+`_layout.tsx` alongside `QuranDbProvider` (M4).
+
+## Not yet verified on a device
+
+Nothing here has run on hardware. The parts most likely to need adjustment are
+the ones the API is least explicit about:
+
+- Safe-area handling in `screen.tsx` — Android wraps tab content for the bottom
+  inset and iOS folds it into the scroll view's adjusted inset, so the screen
+  claims only the top edge. If the top is padded twice, that assumption is
+  wrong, not the component.
+- Whether Android tints the two raster icons (consequence 3).
+- Whether the label font override reads correctly at each platform's own tab
+  label size — only the family is set, deliberately, so the size stays native.

@@ -24,4 +24,20 @@ export const KV_KEYS = {
   /** Reading preferences — see `src/quran/preferences.ts`. */
   quranScript: 'quran.script',
   quranTranslations: 'quran.translations',
+
+  /** Reader display preferences — see `src/quran/display.ts`. */
+  quranArabicSize: 'quran.size.arabic',
+  quranTranslationSize: 'quran.size.translation',
+  quranTransliteration: 'quran.show.transliteration',
+  quranVerseNumbers: 'quran.show.verseNumbers',
+  quranWordByWord: 'quran.show.wordByWord',
+
+  /**
+   * Where the reader was left, per surah and overall — see
+   * `src/quran/position.ts`. Both are JSON, and both are a convenience rather
+   * than a record: the durable copy belongs in the writable user DB of spec
+   * §4.4, which does not exist yet.
+   */
+  quranPositions: 'quran.positions',
+  quranLastRead: 'quran.lastRead',
 } as const;

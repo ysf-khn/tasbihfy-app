@@ -62,7 +62,7 @@
     "data:inspect": "node data/pipeline/inspect.ts",
     "data:build": "node data/pipeline/build.ts",
     "data:verify": "node data/pipeline/verify.ts",
-    "icons": "node scripts/generate-icons.mjs"
+    "icons": "node scripts/generate-icons.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-tab-icons.mjs"
   },
   "private": true
 }

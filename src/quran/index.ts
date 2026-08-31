@@ -4,14 +4,19 @@
  * - `db.tsx` opens the bundled corpus and publishes it as `useQuranDb()`.
  * - `queries.ts` reads it, synchronously; `search.ts` searches it, not.
  * - `hooks.ts` is the React surface; `preferences.ts` chooses script and
- *   translations.
+ *   translations, which change *what* is read, while `display.ts` chooses sizes
+ *   and toggles, which change only how it is drawn.
+ * - `position.ts` remembers where the reader was left, per surah.
  * - `fold.ts` is shared with the build-time indexer and must stay free of
  *   React Native imports — the data pipeline imports it directly under Node.
  */
 
 export * from './db';
+export * from './display';
 export * from './fold';
 export * from './hooks';
+export * from './numerals';
+export * from './position';
 export * from './preferences';
 export * from './queries';
 export * from './search';

@@ -1,4 +1,3 @@
-import { Link } from 'expo-router';
 import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -40,8 +39,11 @@ const ARABIC_SAMPLE = 'سُبْحَانَ اللّٰه';
 
 /**
  * Foundation reference screen. Not a product screen — it renders every piece of
- * the design language (spec section 5) so the tokens, lattice, and ornaments can
- * be checked on a real device before any feature is built on them.
+ * the design language (spec §5) so the tokens, lattice, and ornaments can be
+ * checked on a real device before any feature is built on them.
+ *
+ * It sits outside the tab group, reached from Home, and is pushed onto the root
+ * stack so it covers the tab bar: it is a developer surface, not a destination.
  */
 export default function FoundationScreen() {
   const { colors, preference, setPreference } = useTheme();
@@ -51,7 +53,7 @@ export default function FoundationScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.base100 }]}>
-      <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.root} edges={['bottom']}>
         <ScrollView contentContainerStyle={styles.content}>
           <View>
             <Text variant="display">Tasbihfy</Text>
@@ -60,18 +62,6 @@ export default function FoundationScreen() {
             </Text>
             <HeadingRule />
           </View>
-
-          {/* The other reference screen: the corpus, not the design language. */}
-          <Link
-            href="/quran-check"
-            style={[
-              styles.chip,
-              styles.link,
-              textVariants.label,
-              { color: colors.primary, borderColor: colors.base300 },
-            ]}>
-            Quran corpus check →
-          </Link>
 
           <Panel tone="neutral" lattice="left" style={styles.hero}>
             <View style={styles.heroRow}>
@@ -243,5 +233,4 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
-  link: { alignSelf: 'flex-start' },
 });

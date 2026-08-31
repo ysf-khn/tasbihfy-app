@@ -36,7 +36,7 @@ import {
 
 /**
  * Corpus reference screen. Not a product screen — the counterpart to the design
- * foundation at `/`, it exercises every part of the runtime layer over
+ * foundation at `/design-check`, it exercises every part of the runtime layer over
  * `quran.db` (open, per-script text, stacked translations, word-by-word, FTS
  * search) so the data can be checked on a device before the reader in spec §6.4
  * is built on it.
@@ -72,7 +72,7 @@ export default function QuranCheckScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.base100 }]}>
-      <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.root} edges={['bottom']}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View>
             <Text variant="display">Quran corpus</Text>

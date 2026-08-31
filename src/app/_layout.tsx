@@ -64,12 +64,26 @@ function AppShell() {
         */}
         <QuranDbProvider fallback={<View style={{ flex: 1, backgroundColor: colors.base100 }} />}>
           {/*
-            NAV STRUCTURE UNCONFIRMED. The spec (§6.1) proposes bottom tabs
-            Home · Quran · Counter · Prayer · More with a persistent mini-player
-            above them, but that is not settled yet — see NAVIGATION.md. Until it
-            is, the root is a plain stack so nothing gets baked in prematurely.
+            The root stack holds one route that matters — `(tabs)`, the five-tab
+            shell of §6.1 — plus the two developer reference screens, which are
+            pushed *over* the tab bar because they are not destinations.
+
+            The Quran playback engine mounts here too when it is built (M4),
+            above the tabs rather than inside either of the two that use it:
+            Quran and Listen are two entry points to one queue, and a player
+            owned by a tab would become two players. See NAVIGATION.md.
           */}
-          <Stack screenOptions={{ headerShown: false }} />
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen
+              name="design-check"
+              options={{ headerShown: true, title: 'Design foundation' }}
+            />
+            <Stack.Screen
+              name="quran-check"
+              options={{ headerShown: true, title: 'Quran corpus' }}
+            />
+          </Stack>
         </QuranDbProvider>
       </NavigationThemeProvider>
     </GestureHandlerRootView>

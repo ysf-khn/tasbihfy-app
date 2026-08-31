@@ -197,9 +197,15 @@ index. Ayah text is never edited, corrected, or reflowed (spec §1 rule 5).
   - `uthmani` and `uthmani_simple` disagree on word separation in 5 ayahs
     (`بعدما` against `بعد ما`) and on a ya in `12:39` / `12:41`. Both are
     legitimate orthographic variants of the same text.
-- **Page numbers are not populated.** Per-ayah mushaf page needs QUL's
-  mushaf-layout resource, which the spec scopes to the v2 page-mode pack (§4.3).
-  The `verses` table has no page column yet; add it with that pack.
+- **Page numbers are not populated**, and when they are, **they do not belong on
+  `verses`.** Page number is a property of the mushaf layout, not of the ayah:
+  QUL publishes 12 layouts and they disagree (15-line Madani is 604 pages; the
+  13- and 16-line IndoPak mushafs are neither 604 nor each other). The layout
+  export is a line table — `page_number`, `line_number`, `line_type`,
+  `is_centered`, `first_word_id`, `last_word_id`, `surah_number` — whose word ids
+  are QUL `word_index` values, which is exactly what `words.id` already holds, so
+  it joins onto the corpus with no id mapping. A verse's page is derived from the
+  line whose range contains its first word. Spec §6.11 has the full design.
 - **Font licences.** KFGQPC Hafs is free to use, copy and distribute but may not
   be modified or sold — fine for bundling, and its EULA should be reproduced on
   the credits screen. Bricolage Grotesque and Amiri are OFL, with their licences

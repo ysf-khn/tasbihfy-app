@@ -1,10 +1,18 @@
 import { Skia, type SkPath } from '@shopify/react-native-skia';
 
+import { STAR8_POINTS } from './star8';
+
 /**
  * The geometric identity (spec §5.3). Every shape here is drawn with Skia
  * rather than shipped as a raster asset, so it stays crisp at any density and
  * can be tinted per surface at runtime.
+ *
+ * The one documented exception is the tab bar, which is an OS-owned surface and
+ * cannot host a Skia canvas. Its rasters are exported from `./star8` — the same
+ * numbers this file draws from — by `scripts/generate-tab-icons.mjs`.
  */
+
+export { STAR8_POINTS, star8SvgPath } from './star8';
 
 /** The tile paths below are authored in an 80×80 viewBox. */
 export const TILE_VIEWBOX = 80;
@@ -45,29 +53,6 @@ export function makeLatticePath(width: number, height: number, tileSize: number)
   }
   return lattice;
 }
-
-/**
- * The star-8 badge shape, as percentage coordinates of its bounding box. Used
- * as a clip/fill for surah numbers, feature icons, and the app icon.
- */
-export const STAR8_POINTS: readonly (readonly [number, number])[] = [
-  [100, 50],
-  [85.4, 64.6],
-  [85.4, 85.4],
-  [64.6, 85.4],
-  [50, 100],
-  [35.4, 85.4],
-  [14.6, 85.4],
-  [14.6, 64.6],
-  [0, 50],
-  [14.6, 35.4],
-  [14.6, 14.6],
-  [35.4, 14.6],
-  [50, 0],
-  [64.6, 14.6],
-  [85.4, 14.6],
-  [85.4, 35.4],
-];
 
 /**
  * Star-8 sized to `size` dp, optionally inset. The outline variant of the badge

@@ -1,5 +1,3 @@
-import { Platform } from 'react-native';
-
 /**
  * Typography (spec §5.2).
  *
@@ -112,11 +110,16 @@ export function arabicLineHeight(
 }
 
 /**
- * Ligature/contextual features must stay on for Arabic — turning them off
- * breaks joined forms. iOS honours these style props; Android applies shaping
- * from the font itself.
+ * Props to spread onto any `<Text>` rendering Quran text.
+ *
+ * `allowFontScaling` is off deliberately, and it is not an accessibility
+ * oversight: the Arabic size slider (§5.2) is this text's size control, and
+ * every line height here is computed from the chosen size. Letting the OS scale
+ * the glyphs without scaling the computed `lineHeight` would overlap
+ * Nastaleeq's descenders into the line below. Latin UI text scales normally.
+ *
+ * Ligature and contextual features are left alone rather than configured: they
+ * must stay on for Arabic — turning them off breaks joined forms — and on is
+ * the default on both platforms, with Android shaping from the font itself.
  */
-export const arabicTextFeatures = Platform.select({
-  ios: { fontVariant: [] as string[], allowFontScaling: false },
-  default: { allowFontScaling: false },
-});
+export const arabicTextFeatures = { allowFontScaling: false } as const;
