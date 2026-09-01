@@ -1,69 +1,60 @@
 /**
  * The reciters the app offers (spec §4.3).
  *
- * Three first-class options, as the spec names them: Mishary Alafasy as the
- * default, with Husary and Abdul Basit alongside. This is not the full
- * catalogue and is not meant to be — a reciter list is a menu, and a menu of
- * twelve is a worse answer than a menu of three when two of the three are the
- * ones almost everyone wants.
+ * **This list is data, not code.** It is whatever `npm run data:build` found in
+ * `data/sources/` — one QUL ayah-by-ayah recitation export per reciter, each
+ * carrying the audio URL and the word timestamps for all 6,236 ayahs in about
+ * 0.9 MB. Adding a reciter is a download and a rebuild, not an edit here.
+ *
+ * That replaces what this file used to be: three reciters hard-coded beside
+ * three remote ids, resolved at runtime through a third-party API. The audio
+ * *files* are still not bundled and never will be — one full recitation is
+ * 300 MB+ (§4.2) — but where they are is now something the app knows offline,
+ * which is what §1 rule 1 asks of everything else in the reader.
  *
  * **Ayah-level audio, not surah-level.** The reader plays from an ayah, repeats
- * an ayah, autoplays to the next ayah and highlights words inside one — all of
- * which are ayah-shaped, and all of which a single surah-length file would have
- * to seek into. M4's Listen surface is the one that wants a continuous file
+ * an ayah, autoplays to the next and highlights words inside one — all of which
+ * are ayah-shaped, and all of which a single surah-length file would have to
+ * seek into. M4's Listen surface is the one that wants a continuous file
  * (§6.9), and it can have one; this is the reader's engine.
  *
- * **The audio URL is not hard-coded here**, and deliberately: the reciters do
- * not all sit on the same host (Husary is on a quranicaudio mirror, the other
- * two on the Quran Foundation CDN), and a base path pasted into a constant is a
- * silent 404 the day it moves. `recitation.ts` fetches one small manifest per
- * surah that carries both the file URLs and the word timestamps, and caches it
- * — one request, two answers, and nothing to keep in step by hand.
+ * **No CDN path is written down anywhere.** Each reciter's URL template is
+ * derived from their own export at build time and proved against every row, so
+ * a reciter who moves host moves with their next rebuild rather than becoming a
+ * silent 404.
  */
 
-/** A reciter, and the recitation of theirs the app plays. */
-export interface Reciter {
-  /** Stable key, persisted in preferences. Never an id from a remote catalogue. */
-  key: string;
-  name: string;
-  nameArabic: string;
-  /** Murattal is measured recitation; mujawwad is the ornamented style. */
-  style: 'murattal' | 'mujawwad';
-  /**
-   * The Quran Foundation recitation id, used to fetch the per-surah manifest of
-   * file URLs and word timestamps. Remote id, so it lives beside the key rather
-   * than replacing it.
-   */
-  recitationId: number;
+import { useMemo } from 'react';
+
+import { useQuranDb } from '@/quran/db';
+import { getRecitation, getRecitations } from '@/quran/queries';
+import type { Recitation } from '@/quran/types';
+
+/**
+ * A reciter, and the recitation of theirs the app plays.
+ *
+ * This is the corpus's `Recitation` row. The alias is kept because the audio
+ * layer, the download manager and the storage screen all speak of a "reciter",
+ * and because `reciter.key` is the only field most of them touch.
+ */
+export type Reciter = Recitation;
+
+/** Every bundled reciter, default first. Empty when none was built in. */
+export function useReciters(): Reciter[] {
+  const db = useQuranDb();
+  return useMemo(() => getRecitations(db), [db]);
 }
 
-export const RECITERS: readonly Reciter[] = [
-  {
-    key: 'alafasy',
-    name: 'Mishary Rashid Alafasy',
-    nameArabic: 'مشاري راشد العفاسي',
-    style: 'murattal',
-    recitationId: 7,
-  },
-  {
-    key: 'husary',
-    name: 'Mahmoud Khalil Al-Husary',
-    nameArabic: 'محمود خليل الحصري',
-    style: 'murattal',
-    recitationId: 6,
-  },
-  {
-    key: 'abdulbasit',
-    name: 'Abdul Basit Abdul Samad',
-    nameArabic: 'عبد الباسط عبد الصمد',
-    style: 'murattal',
-    recitationId: 2,
-  },
-];
-
-/** Spec §4.3 names Alafasy the default. */
-export const DEFAULT_RECITER_KEY = 'alafasy';
-
-export function findReciter(key: string | undefined): Reciter {
-  return RECITERS.find((reciter) => reciter.key === key) ?? RECITERS[0];
+/**
+ * The reciter a stored preference names, or the default, or null.
+ *
+ * Null is a real answer and means *this build has no recitation data at all*,
+ * which is the same shape as a build with no mushaf layout: the feature is off,
+ * not broken, and the caller hides its controls rather than showing a player
+ * that cannot play. It is a build mistake, not a user state — `data:verify`
+ * fails the build loudly — but the reader must not crash on it.
+ */
+export function useReciter(key: string | undefined): Reciter | null {
+  const db = useQuranDb();
+  return useMemo(() => getRecitation(db, key), [db, key]);
 }

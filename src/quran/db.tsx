@@ -38,8 +38,16 @@ const QURAN_DB_MODULE = require('@/assets/db/quran.db');
 /** File name of the copy in the app's SQLite directory. */
 export const QURAN_DB_NAME = 'quran.db';
 
-/** `PRAGMA user_version` the pipeline writes; a mismatch is a build error. */
-export const QURAN_SCHEMA_VERSION = 1;
+/**
+ * `PRAGMA user_version` the pipeline writes; a mismatch is a build error.
+ *
+ * **This must equal `SCHEMA_VERSION` in `data/pipeline/build.ts`.** They are
+ * two constants because the pipeline is a separate TypeScript project, and
+ * nothing but this comment keeps them in step — a drift is not a degraded
+ * feature, it is a launch that throws before the first query. v3 adds the
+ * `recitations` / `ayah_recitations` tables (§4.3).
+ */
+export const QURAN_SCHEMA_VERSION = 3;
 
 /**
  * Stable across renders on purpose: `SQLiteProvider` re-opens the database

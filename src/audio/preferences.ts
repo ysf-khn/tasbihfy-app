@@ -12,7 +12,7 @@ import { useMMKVBoolean, useMMKVNumber, useMMKVString } from 'react-native-mmkv'
 
 import { kv, KV_KEYS } from '@/storage/kv';
 
-import { DEFAULT_RECITER_KEY, findReciter, type Reciter } from './reciters';
+import { useReciter, type Reciter } from './reciters';
 
 /** Spec §6.4: repeat off, repeat the verse, repeat the surah. */
 export type RepeatMode = 'off' | 'verse' | 'surah';
@@ -22,7 +22,13 @@ export const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 export const DEFAULT_SPEED_INDEX = 1;
 
 export interface AudioSettings {
-  reciter: Reciter;
+  /**
+   * Null when the build carries no recitation data at all — the same shape as
+   * a build with no mushaf layout (§6.11 stage 1). Callers hide their playback
+   * controls rather than offering a player that cannot play; they never treat
+   * it as an error, because it is a property of the binary, not of the user.
+   */
+  reciter: Reciter | null;
   setReciterKey: (key: string) => void;
 
   speed: number;
@@ -62,9 +68,13 @@ export function useAudioSettings(): AudioSettings {
   const [wordHighlight, setWordHighlight] = useMMKVBoolean(KV_KEYS.audioWordHighlight, kv);
 
   const speedIndex = clampIndex(storedSpeed);
+  // A stored key that names a reciter this build does not carry falls back to
+  // the default rather than to nothing — someone who picked a reciter, then
+  // took an update that dropped them, should still have audio.
+  const reciter = useReciter(reciterKey);
 
   return {
-    reciter: findReciter(reciterKey ?? DEFAULT_RECITER_KEY),
+    reciter,
     setReciterKey: useCallback((key: string) => setReciterKey(key), [setReciterKey]),
 
     speed: PLAYBACK_SPEEDS[speedIndex],

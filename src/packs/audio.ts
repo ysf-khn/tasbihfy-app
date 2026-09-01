@@ -12,6 +12,7 @@
  */
 
 import { Directory, File } from 'expo-file-system';
+import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { ayahFile, reciterDirectory } from '@/audio/files';
 import { loadRecitation } from '@/audio/recitation';
@@ -26,18 +27,19 @@ export const audioPackId = (reciterKey: string, surah: number) =>
 /**
  * Downloads every ayah of a surah that is not already on disk.
  *
- * The recitation manifest is fetched first and deliberately: it carries the
- * file URLs *and* the word timestamps, so a downloaded surah has working word
- * highlight offline without a second thing to download or a second thing to
- * forget.
+ * The URLs are read out of the bundled corpus, so a download is now exactly one
+ * network operation — the audio — rather than a fetch for the manifest and then
+ * a fetch for the files. Word highlight is already offline before the first
+ * byte arrives, because the timings shipped with the app.
  */
 export async function downloadSurahAudio(
+  db: SQLiteDatabase,
   reciter: Reciter,
   surah: number,
   ayahCount: number,
   context: PackJobContext
 ): Promise<void> {
-  const recitation = await loadRecitation(reciter, surah);
+  const recitation = loadRecitation(db, reciter, surah);
 
   new Directory(reciterDirectory(reciter), String(surah)).create({
     intermediates: true,

@@ -53,7 +53,7 @@ export function ReaderAudioBar() {
             variant="caption"
             numberOfLines={1}
             style={{ color: withAlpha(colors.neutralContent, 0.7) }}>
-            {error ?? settings.reciter.name}
+            {error ?? settings.reciter?.name ?? ''}
           </Text>
         </View>
 

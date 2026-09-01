@@ -46,6 +46,9 @@ import {
   type MushafLine,
   type MushafLineType,
   type MushafPage,
+  type RecitedAyah,
+  type RecitedWord,
+  type Recitation,
   type RevelationPlace,
   type SajdahType,
   type TranslationSource,
@@ -670,6 +673,129 @@ export function getTranslationSources(db: SQLiteDatabase): TranslationSource[] {
       direction: row.direction === 'rtl' ? 'rtl' : 'ltr',
       qulUrl: row.qul_url,
     }));
+}
+
+// --- Recitations (spec §4.3, §6.4) ------------------------------------------
+//
+// The audio layer used to fetch this from a third-party API, one manifest per
+// surah, cached to a file. It is bundled now, which is why playback no longer
+// has a network dependency the rest of the reader does not have. Everything
+// here returns nothing when no reciter is bundled, exactly as the layout reads
+// do — `src/audio/reciters.ts` branches on that once, high up.
+
+type RecitationRow = {
+  id: number;
+  key: string;
+  name: string;
+  name_arabic: string;
+  style: string;
+  url_template: string | null;
+  qul_url: string;
+  is_default: number;
+};
+
+export function getRecitations(db: SQLiteDatabase): Recitation[] {
+  return db
+    .getAllSync<RecitationRow>('SELECT * FROM recitations ORDER BY is_default DESC, id')
+    .map((row) => ({
+      id: row.id,
+      key: row.key,
+      name: row.name,
+      nameArabic: row.name_arabic,
+      style: row.style === 'mujawwad' ? 'mujawwad' : 'murattal',
+      qulUrl: row.qul_url,
+      isDefault: row.is_default === 1,
+    }));
+}
+
+/** The reciter a stored key names, or the default, or nothing at all. */
+export function getRecitation(db: SQLiteDatabase, key: string | undefined): Recitation | null {
+  const all = getRecitations(db);
+  if (all.length === 0) return null;
+  return (
+    (key ? all.find((recitation) => recitation.key === key) : undefined) ??
+    all.find((recitation) => recitation.isDefault) ??
+    all[0]
+  );
+}
+
+/** `1:1` -> `001001`, the key the audio CDNs name their files by. */
+function audioKey(surah: number, ayah: number): string {
+  return `${String(surah).padStart(3, '0')}${String(ayah).padStart(3, '0')}`;
+}
+
+/**
+ * 10 bytes per segment, little-endian: u16 position, u32 start, u32 end.
+ *
+ * The blob is read straight out of SQLite and walked once. A trailing partial
+ * record is ignored rather than throwing — a truncated blob should cost the
+ * highlight, not the recitation.
+ */
+function unpackSegments(blob: Uint8Array | null): RecitedWord[] {
+  if (!blob || blob.byteLength < 10) return [];
+  const view = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
+  const words: RecitedWord[] = [];
+  for (let offset = 0; offset + 10 <= blob.byteLength; offset += 10) {
+    words.push({
+      position: view.getUint16(offset, true),
+      startMs: view.getUint32(offset + 2, true),
+      endMs: view.getUint32(offset + 6, true),
+    });
+  }
+  return words;
+}
+
+/**
+ * One surah of one reciter, ayah by ayah.
+ *
+ * A whole surah at once rather than an ayah at a time because the player wants
+ * the next ayah's URL before the current one ends, and Al-Baqarah is 286 rows
+ * of a WITHOUT ROWID table on its primary key — one seek and a scan.
+ */
+export function getSurahRecitation(
+  db: SQLiteDatabase,
+  recitationId: number,
+  surah: number
+): RecitedAyah[] {
+  const template = db.getFirstSync<{ url_template: string | null }>(
+    'SELECT url_template FROM recitations WHERE id = ?',
+    [recitationId]
+  );
+  if (!template) return [];
+
+  const rows = db.getAllSync<{
+    verse_id: number;
+    surah: number;
+    ayah: number;
+    url: string | null;
+    duration: number | null;
+    segments: Uint8Array | null;
+  }>(
+    `SELECT a.verse_id, v.surah, v.ayah, a.url, a.duration, a.segments
+       FROM ayah_recitations a
+       JOIN verses v ON v.id = a.verse_id
+      WHERE a.recitation_id = ? AND v.surah = ?
+      ORDER BY v.ayah`,
+    [recitationId, surah]
+  );
+
+  return rows.flatMap((row) => {
+    const url =
+      row.url ?? template.url_template?.replace('{key}', audioKey(row.surah, row.ayah)) ?? null;
+    // A row with neither an explicit URL nor a template is not playable, and
+    // dropping it here is what lets the player treat "missing" as one case.
+    if (!url) return [];
+    return [
+      {
+        verseId: row.verse_id,
+        surah: row.surah,
+        ayah: row.ayah,
+        url,
+        durationSeconds: row.duration,
+        words: unpackSegments(row.segments),
+      },
+    ];
+  });
 }
 
 /** Per-resource credit for the credits screen the licences require (spec §4.1). */

@@ -28,6 +28,8 @@ export type SourceKind =
   | 'word_transliteration'
   /** tables `info` (name, number_of_pages, lines_per_page, font_name) and `pages` */
   | 'mushaf_layout'
+  /** table `verses` (surah_number, ayah_number, audio_url, duration, segments) */
+  | 'recitation'
   | 'meta_chapters'
   | 'meta_verses'
   | 'meta_juz'
@@ -58,6 +60,144 @@ export type SourceSpec = {
 /** The four scripts that ship in the binary, ayah by ayah. */
 export const SCRIPTS = ['uthmani', 'uthmani_simple', 'imlaei', 'indopak'] as const;
 export type Script = (typeof SCRIPTS)[number];
+
+/**
+ * A reciter the app can offer, and the QUL resource their timings come from.
+ *
+ * `key` is what preferences persist, so it never changes and is never a remote
+ * id. `qulId` is only here so the download row in `data/README.md` and the
+ * credits screen can name the exact resource — nothing reads it at runtime.
+ *
+ * All of these are QUL's **ayah-by-ayah** recitations that carry segments.
+ * Order is the order the reciter picker shows, and the first one present in a
+ * build with no explicit default becomes the default.
+ */
+type ReciterSpec = {
+  key: string;
+  qulId: number;
+  name: string;
+  nameArabic: string;
+  style: 'murattal' | 'mujawwad';
+  match: RegExp[];
+  isDefault?: boolean;
+};
+
+export const RECITERS: ReciterSpec[] = [
+  {
+    key: 'alafasy',
+    qulId: 118,
+    name: 'Mishary Rashid Alafasy',
+    nameArabic: 'مشاري راشد العفاسي',
+    style: 'murattal',
+    match: [/afasy|afasi/i],
+    isDefault: true,
+  },
+  {
+    key: 'husary',
+    qulId: 110,
+    name: 'Mahmoud Khalil Al-Husary',
+    nameArabic: 'محمود خليل الحصري',
+    style: 'murattal',
+    match: [/husary|husari|hussary/i],
+  },
+  {
+    key: 'abdulbasit',
+    qulId: 114,
+    name: 'Abdul Basit Abdul Samad',
+    nameArabic: 'عبد الباسط عبد الصمد',
+    style: 'murattal',
+    match: [/abdul[-_ ]?basit|basit/i],
+  },
+  {
+    key: 'sudais',
+    qulId: 102,
+    name: 'Abdur-Rahman As-Sudais',
+    nameArabic: 'عبد الرحمن السديس',
+    style: 'murattal',
+    match: [/sudais|sudays/i],
+  },
+  {
+    key: 'shuraim',
+    qulId: 107,
+    name: 'Saud Al-Shuraim',
+    nameArabic: 'سعود الشريم',
+    style: 'murattal',
+    match: [/shuraim|shuraym|shureim/i],
+  },
+  {
+    key: 'muaiqly',
+    qulId: 113,
+    name: "Maher Al-Mu'aiqly",
+    nameArabic: 'ماهر المعيقلي',
+    style: 'murattal',
+    match: [/muaiqly|mu[-_ ]?aiqly|muaiqli|maher/i],
+  },
+  {
+    key: 'minshawi',
+    qulId: 108,
+    name: 'Muhammad Siddiq Al-Minshawi',
+    nameArabic: 'محمد صديق المنشاوي',
+    style: 'murattal',
+    match: [/minshawi|minshawy|menshawi/i],
+  },
+  {
+    key: 'shatri',
+    qulId: 117,
+    name: 'Abu Bakr Al-Shatri',
+    nameArabic: 'أبو بكر الشاطري',
+    style: 'murattal',
+    match: [/shatri|shaatri/i],
+  },
+  {
+    key: 'ghamdi',
+    qulId: 119,
+    name: 'Saad Al-Ghamdi',
+    nameArabic: 'سعد الغامدي',
+    style: 'murattal',
+    match: [/ghamdi|ghamidi/i],
+  },
+  {
+    key: 'dosari',
+    qulId: 103,
+    name: 'Yasser Al-Dosari',
+    nameArabic: 'ياسر الدوسري',
+    style: 'murattal',
+    match: [/dosari|dossari|dussary|dosary/i],
+  },
+  {
+    key: 'rifai',
+    qulId: 104,
+    name: 'Hani Ar-Rifai',
+    nameArabic: 'هاني الرفاعي',
+    style: 'murattal',
+    match: [/rifai|rifa'i|rifaai/i],
+  },
+  {
+    key: 'tablawi',
+    qulId: 106,
+    name: 'Mohamed Al-Tablawi',
+    nameArabic: 'محمد الطبلاوي',
+    style: 'murattal',
+    match: [/tablawi|tablaawi/i],
+  },
+  {
+    key: 'tunaiji',
+    qulId: 109,
+    name: 'Khalifa Al-Tunaiji',
+    nameArabic: 'خليفة الطنيجي',
+    style: 'murattal',
+    match: [/tunaiji|taniji|tunayji/i],
+  },
+];
+
+const RECITATION_SOURCES: SourceSpec[] = RECITERS.map((reciter) => ({
+  key: `recitation.${reciter.key}`,
+  label: `${reciter.name} — Ayah by Ayah, with segments`,
+  url: `${QUL_BASE}/recitation/${reciter.qulId}`,
+  kind: 'recitation' as const,
+  match: reciter.match,
+  required: false,
+}));
 
 export const SOURCES: SourceSpec[] = [
   // ---- Quran text, ayah by ayah -------------------------------------------
@@ -198,14 +338,47 @@ export const SOURCES: SourceSpec[] = [
   // page navigation and per-page bookmarks. The per-page *glyph fonts* that
   // make a page look printed are tens of MB and are a downloadable pack
   // (§4.3), never a bundled source. See `MUSHAF_META`.
+  // Two layouts, because the two readerships read different books: §4.2
+  // defaults the *script* to IndoPak across PK/IN/BD/LK/NP/AF, and an IndoPak
+  // reader's mushaf is the 16-line Taj print, not the 604-page Madani. Neither
+  // is "the" page number — see `MUSHAF_META`.
+  //
+  // No catch-all pattern here any more. With one layout `/./` was a harmless
+  // fallback; with two it would hand whichever file the directory walk reached
+  // first to whichever spec was declared first.
   {
     key: 'mushaf.qpc_v2',
     label: 'KFGQPC V2 layout (1421H print) — 604 pages, 15 lines',
     url: `${QUL_BASE}/mushaf-layout/10`,
     kind: 'mushaf_layout',
-    match: [/v2|1421|madani|qpc/i, /./],
+    match: [/qpc[-_ ]?v2|v2[-_ ]?15|1421|madani/i],
     required: false,
   },
+  {
+    key: 'mushaf.indopak_taj16',
+    label: 'IndoPak 16 lines layout (Taj Company)',
+    url: `${QUL_BASE}/mushaf-layout/11`,
+    kind: 'mushaf_layout',
+    match: [/indopak.*16|16[-_ ]?lines?.*taj|taj.*16[-_ ]?lines?|16[-_ ]?lines?/i],
+    required: false,
+  },
+
+  // ---- Recitations (spec §4.3, §6.4) --------------------------------------
+  // The *timings and the file URLs*, not the audio — 6,236 rows of
+  // `audio_url` + `duration` + `segments`, ~0.9 MB in the built database once
+  // the URLs collapse to a template and the segments to a blob. The audio
+  // itself is still streamed or downloaded per ayah and is never bundled
+  // (§4.2: one full mushaf is 300 MB+).
+  //
+  // Every one of these is optional and the build works with none of them, but
+  // a build with none has no audio at all — there is nowhere else for a URL to
+  // come from any more. `data:verify` says so loudly.
+  //
+  // **Take the "Ayah by Ayah" download, not "Surah by Surah".** The reader
+  // plays from an ayah, repeats one and autoplays to the next; a surah-by-surah
+  // export gives one file per surah and timings measured into it, which is
+  // M4's Listen shape (§6.9), not this one.
+  ...RECITATION_SOURCES,
 
   // ---- Metadata -----------------------------------------------------------
   {
@@ -327,6 +500,12 @@ export const MUSHAF_META: Record<
     name: 'Madani — KFGQPC V2 (1421H)',
     shortName: 'Madani',
     isDefault: true,
+  },
+  'mushaf.indopak_taj16': {
+    slug: 'indopak-taj-16',
+    name: 'IndoPak — Taj Company, 16 lines',
+    shortName: 'IndoPak 16',
+    isDefault: false,
   },
 };
 

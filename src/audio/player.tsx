@@ -44,6 +44,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { useQuranDb } from '@/quran/db';
 import { useUserDb } from '@/user/db';
 import { recordReadingRun } from '@/user/quran';
 
@@ -106,7 +107,8 @@ export interface PlaybackState {
   loading: boolean;
   /** §9's calm, specific message, or null. */
   error: string | null;
-  reciter: Reciter;
+  /** Null when this build carries no recitation data — see `preferences.ts`. */
+  reciter: Reciter | null;
   repeat: RepeatMode;
   speed: number;
 
@@ -138,6 +140,7 @@ export function usePlayback(): PlaybackState | null {
 
 export function PlaybackProvider({ children }: { children: ReactNode }) {
   const settings = useAudioSettings();
+  const quranDb = useQuranDb();
   const userDb = useUserDb();
   const player = useAudioPlayer(null, { updateInterval: 100 });
 
@@ -189,11 +192,19 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       setLoading(true);
 
       try {
-        if (recitation.current?.surah !== item.surah) {
-          recitation.current = await loadRecitation(settings.reciter, item.surah);
+        const reciter = settings.reciter;
+        if (!reciter) throw new Error('no recitation data in this build');
+
+        // Reading the corpus, not fetching — so this is a plain call and the
+        // only thing left that can fail here is the audio itself.
+        if (
+          recitation.current?.surah !== item.surah ||
+          recitation.current?.reciterKey !== reciter.key
+        ) {
+          recitation.current = loadRecitation(quranDb, reciter, item.surah);
         }
         const source =
-          localAyahUri(settings.reciter, item.surah, item.ayah) ??
+          localAyahUri(reciter, item.surah, item.ayah) ??
           recitation.current.ayahs.get(item.ayah)?.url;
 
         if (!source) throw new Error('missing source');
@@ -211,7 +222,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     },
-    [player, settings.reciter, settings.speed]
+    [player, quranDb, settings.reciter, settings.speed]
   );
 
   /**

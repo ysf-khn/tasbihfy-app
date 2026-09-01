@@ -12,13 +12,20 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import { MUSHAF_META, SCRIPTS, SOURCES, TRANSLATION_META, type Script } from '../manifest.ts';
+import {
+  MUSHAF_META,
+  RECITERS,
+  SCRIPTS,
+  SOURCES,
+  TRANSLATION_META,
+  type Script,
+} from '../manifest.ts';
 import { discover, formatBytes, resolve, type Resolution } from './lib/sources.ts';
 import { foldArabic, foldLatin, stripMarkup } from '../../src/quran/fold.ts';
 
 const OUTPUT = process.env.QUL_OUTPUT ?? 'assets/db/quran.db';
 /** Bump when the schema changes so the app knows to re-copy the asset. */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const argv = new Set(process.argv.slice(2));
 const allowPartial = argv.has('--allow-partial');
@@ -228,6 +235,49 @@ out.exec(`
     verse_id  INTEGER NOT NULL,
     page      INTEGER NOT NULL,
     PRIMARY KEY (layout_id, verse_id)
+  ) WITHOUT ROWID;
+
+  -- One reciter, and where their recitation of every ayah is (spec §4.3).
+  --
+  -- The *audio* is not here and never will be — this is the timing and URL
+  -- data that used to come from a third-party API at runtime, which made
+  -- playback the one part of the reader that could not work on a plane. It is
+  -- ~0.9 MB per reciter.
+  --
+  -- url_template is the whole URL with the six-digit surah+ayah key replaced
+  -- by a {key} placeholder, and it is only set when *every* one of the 6,236
+  -- rows fits it. The builder proves that rather than assuming it; where a row
+  -- does not fit, ayah_recitations.url carries the exception. Nothing is
+  -- hard-coded — the template is derived from the data, which is what makes it
+  -- safe.
+  CREATE TABLE recitations (
+    id           INTEGER PRIMARY KEY,
+    key          TEXT NOT NULL UNIQUE,   -- persisted in preferences, never an id
+    name         TEXT NOT NULL,
+    name_arabic  TEXT NOT NULL,
+    style        TEXT NOT NULL,          -- 'murattal' | 'mujawwad'
+    url_template TEXT,
+    qul_url      TEXT NOT NULL,
+    is_default   INTEGER NOT NULL DEFAULT 0
+  );
+
+  -- segments is a packed blob, 10 bytes per segment, little-endian:
+  -- u16 word position, u32 start ms, u32 end ms. Stored this way because the
+  -- JSON QUL ships is 2.5 MB per reciter against 0.74 MB packed, and because
+  -- the reader wants one ayah's timings at a time — which is one blob read and
+  -- a DataView, not a query over 77,409 rows.
+  --
+  -- The position is QUL's 1-based word position, which is words.position and
+  -- is aligned across all four scripts. Words with no segment of their own are
+  -- simply absent, which is a real answer: a merged segment is labelled with
+  -- its last word, and wordAt returns null between segments.
+  CREATE TABLE ayah_recitations (
+    recitation_id INTEGER NOT NULL,
+    verse_id      INTEGER NOT NULL,
+    url           TEXT,       -- NULL when url_template derives it
+    duration      INTEGER,    -- seconds, as QUL ships it
+    segments      BLOB,
+    PRIMARY KEY (recitation_id, verse_id)
   ) WITHOUT ROWID;
 
   -- Attribution for the in-app credits screen (spec §4.1).
@@ -609,6 +659,15 @@ const loadedLayouts: string[] = [];
         spec.url,
         meta.isDefault ? 1 : 0
       );
+      // A line carries only the columns its type has, and QUL writes the
+      // others as the **empty string**, not NULL — `first_word_id` is `''` on
+      // a surah-name line, `surah_number` is `''` on an ayah line. `== null`
+      // does not catch that, and `Number('')` is 0, which would make a
+      // surah-name line claim word 0 and widen every page's word range down to
+      // the start of the corpus.
+      const absent = (value: unknown): number | null =>
+        value == null || value === '' ? null : Number(value);
+
       for (const row of rows) {
         insertLine.run(
           id,
@@ -616,9 +675,9 @@ const loadedLayouts: string[] = [];
           Number(row[lineCol]),
           String(row[typeCol]),
           row[centredCol] ? 1 : 0,
-          row[firstCol] == null ? null : Number(row[firstCol]),
-          row[lastCol] == null ? null : Number(row[lastCol]),
-          row[surahCol] == null ? null : Number(row[surahCol])
+          absent(row[firstCol]),
+          absent(row[lastCol]),
+          absent(row[surahCol])
         );
       }
     });
@@ -647,6 +706,189 @@ const loadedLayouts: string[] = [];
         .run()
     );
     counts['layout:verse pages'] = Number(derived.changes);
+  }
+}
+
+// --- Recitations (spec §4.3, §6.4) ---------------------------------------------
+
+{
+  const insertRecitation = out.prepare(
+    `INSERT INTO recitations
+       (id, key, name, name_arabic, style, url_template, qul_url, is_default)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertAyah = out.prepare(
+    `INSERT INTO ayah_recitations (recitation_id, verse_id, url, duration, segments)
+     VALUES (?, ?, ?, ?, ?)`
+  );
+
+  /**
+   * QUL's ayah-recitation export numbers ayahs **globally**: `ayah_number` runs
+   * 1..6236 across the whole mushaf and does not reset per surah, so surah 2
+   * ayah 1 is row 8 and carries `ayah_number = 8`. Reading it as the ayah
+   * within the surah misaligns every surah after Al-Fatiha — silently, because
+   * the row count is still 6,236 and every ayah still has audio.
+   *
+   * So the verse is taken from the row's position, which is structural, and
+   * cross-checked against the six-digit key in `audio_url`, which is the
+   * reciter's own filing. They must agree, or the build fails.
+   */
+  const AUDIO_KEY = /(\d{3})(\d{3})\.[a-z0-9]+(?:\?|$)/i;
+
+  /** 10 bytes per segment: u16 position, u32 start ms, u32 end ms. */
+  function packSegments(raw: unknown): Uint8Array {
+    let parsed: unknown;
+    try {
+      parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch {
+      return new Uint8Array(0);
+    }
+    if (!Array.isArray(parsed)) return new Uint8Array(0);
+
+    // QUL ships [ordinal, wordPosition, startMs, endMs] and the numbers are
+    // strings. The first column is the segment's own ordinal, not a word — it
+    // has gaps in 13 ayahs, which is proof enough that it is not a position.
+    const rows = parsed
+      .filter((entry): entry is unknown[] => Array.isArray(entry) && entry.length >= 4)
+      .map((entry) => entry.map(Number))
+      .filter(
+        (entry) =>
+          Number.isFinite(entry[1]) && Number.isFinite(entry[2]) && Number.isFinite(entry[3])
+      );
+
+    const buffer = new Uint8Array(rows.length * 10);
+    const view = new DataView(buffer.buffer);
+    rows.forEach((entry, i) => {
+      view.setUint16(i * 10, entry[1], true);
+      view.setUint32(i * 10 + 2, entry[2], true);
+      view.setUint32(i * 10 + 6, entry[3], true);
+    });
+    return buffer;
+  }
+
+  let recitationId = 0;
+  const loaded: string[] = [];
+
+  for (const spec of SOURCES.filter((s) => s.kind === 'recitation')) {
+    const db = openSource(resolutions, spec.key);
+    if (!db) continue;
+    const meta = RECITERS.find((r) => `recitation.${r.key}` === spec.key);
+    if (!meta) throw new Error(`no RECITERS entry for ${spec.key}`);
+
+    // One row per ayah of the corpus being built — 6,236 against real QUL
+    // sources, fewer against the fixtures. Comparing to the spine rather than
+    // to a literal is what makes the same check meaningful in both.
+    const rows = readAll(db, firstTable(db, /^verses$/i));
+    if (rows.length !== verseIdByKey.size) {
+      throw new Error(
+        `${spec.key}: has ${rows.length.toLocaleString()} rows against a corpus of ` +
+          `${verseIdByKey.size.toLocaleString()} ayahs`
+      );
+    }
+
+    const pick = picker(rows[0]);
+    const surahCol = pick([/^surah_number$/i, /^surah$/i], 'surah_number');
+    const urlCol = pick([/audio_url/i, /^url$/i], 'audio_url');
+    const durationCol = pick([/^duration$/i], 'duration');
+    const segmentsCol = pick([/^segments$/i], 'segments');
+    // Optional: some packages carry a `2:255`-shaped key and some do not.
+    const keyCol = Object.keys(rows[0]).find((column) => /verse_key|ayah_key/i.test(column));
+
+    // The template is derived from the first row and then *proved* against
+    // every other one. A URL that does not fit keeps its own copy.
+    const firstKey = String(rows[0][urlCol]).match(AUDIO_KEY);
+    const template = firstKey
+      ? String(rows[0][urlCol]).replace(firstKey[1] + firstKey[2], '{key}')
+      : null;
+    const fits = (url: string, key: string) =>
+      template !== null && template.replace('{key}', key) === url;
+
+    recitationId += 1;
+    const id = recitationId;
+    let exceptions = 0;
+
+    tx(() => {
+      insertRecitation.run(
+        id,
+        meta.key,
+        meta.name,
+        meta.nameArabic,
+        meta.style,
+        template,
+        spec.url,
+        meta.isDefault ? 1 : 0
+      );
+
+      // Ordinal of each row *within its surah*, which is what an ayah number
+      // has to be. The export's own `ayah_number` is not it — see above.
+      const seenInSurah = new Map<number, number>();
+
+      rows.forEach((row, i) => {
+        const url = String(row[urlCol] ?? '');
+        const keyed = url.match(AUDIO_KEY);
+        const surah = Number(row[surahCol]);
+        const ordinal = (seenInSurah.get(surah) ?? 0) + 1;
+        seenInSurah.set(surah, ordinal);
+
+        // Join on ayah identity, never on row order — QUL names that as the
+        // mistake to avoid, and this export is exactly where it bites. Identity
+        // is taken from an explicit key if the package carries one, else from
+        // the six-digit key in `audio_url`, else from the ordinal within the
+        // surah. Row position is then only a cross-check.
+        const explicit = keyCol ? String(row[keyCol] ?? '') : '';
+        const verseKey = /^\d+:\d+$/.test(explicit)
+          ? explicit
+          : keyed
+            ? `${Number(keyed[1])}:${Number(keyed[2])}`
+            : `${surah}:${ordinal}`;
+
+        const verseId = verseIdByKey.get(verseKey);
+        if (verseId === undefined) {
+          throw new Error(`${spec.key}: row ${i + 1} names ${verseKey}, which is not an ayah`);
+        }
+        if (verseId !== i + 1) {
+          throw new Error(
+            `${spec.key}: row ${i + 1} names ${verseKey}, which is verse ${verseId}. ` +
+              'The export is not in mushaf order, or an ayah is missing.'
+          );
+        }
+        if (keyed && Number(keyed[1]) !== surah) {
+          throw new Error(
+            `${spec.key}: row ${i + 1} has surah_number ${surah} against a URL for ${Number(keyed[1])}`
+          );
+        }
+
+        const derivable = keyed ? fits(url, keyed[1] + keyed[2]) : false;
+        if (!derivable) exceptions += 1;
+
+        const duration = Number(row[durationCol]);
+        insertAyah.run(
+          id,
+          verseId,
+          derivable ? null : url,
+          Number.isFinite(duration) ? duration : null,
+          packSegments(row[segmentsCol])
+        );
+      });
+    });
+
+    counts[`recitation:${meta.key}`] = rows.length;
+    if (exceptions > 0) counts[`recitation:${meta.key} off-template urls`] = exceptions;
+    loaded.push(meta.key);
+    db.close();
+  }
+
+  // Exactly one default, and it has to be one that is actually here. The
+  // manifest's preferred default is Alafasy; a build without him falls back to
+  // the first reciter present rather than shipping a default nobody can play.
+  if (loaded.length > 0) {
+    const hasDefault = out
+      .prepare('SELECT COUNT(*) AS n FROM recitations WHERE is_default = 1')
+      .get() as { n: number };
+    if (hasDefault.n !== 1) {
+      out.exec('UPDATE recitations SET is_default = 0');
+      out.exec('UPDATE recitations SET is_default = 1 WHERE id = (SELECT MIN(id) FROM recitations)');
+    }
   }
 }
 

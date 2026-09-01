@@ -8,7 +8,7 @@ import {
   useAudioSettings,
   type RepeatMode,
 } from '@/audio/preferences';
-import { DEFAULT_RECITER_KEY, RECITERS } from '@/audio/reciters';
+import { useReciters } from '@/audio/reciters';
 import { HeadingRule } from '@/components/geometry/ornaments';
 import { Text } from '@/components/ui/text';
 import { useDisplaySettings } from '@/quran/display';
@@ -69,6 +69,7 @@ export default function ReaderSettingsScreen() {
   const settings = useReadingSettings();
   const display = useDisplaySettings();
   const audio = useAudioSettings();
+  const reciters = useReciters();
   const layout = useLayoutSettings();
 
   const [tab, setTab] = useState<Tab>('text');
@@ -98,7 +99,9 @@ export default function ReaderSettingsScreen() {
     display.setShowTransliteration(false);
     display.setShowVerseNumbers(true);
     display.setShowWordByWord(false);
-    audio.setReciterKey(DEFAULT_RECITER_KEY);
+    // Back to the build's own default rather than to a name written down
+    // here — which reciter that is depends on what was bundled.
+    audio.setReciterKey(reciters.find((one) => one.isDefault)?.key ?? reciters[0]?.key ?? '');
     audio.setSpeedIndex(DEFAULT_SPEED_INDEX);
     audio.setRepeat('off');
     audio.setAutoScroll(true);
@@ -230,12 +233,12 @@ export default function ReaderSettingsScreen() {
       {tab === 'audio' ? (
         <>
           <Section title="Reciter">
-            {RECITERS.map((reciter) => (
+            {reciters.map((reciter) => (
               <Option
                 key={reciter.key}
                 title={reciter.name}
                 detail={`${reciter.nameArabic} · ${reciter.style}`}
-                selected={audio.reciter.key === reciter.key}
+                selected={audio.reciter?.key === reciter.key}
                 role="radio"
                 onPress={() => audio.setReciterKey(reciter.key)}
               />

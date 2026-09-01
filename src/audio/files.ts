@@ -21,10 +21,21 @@
  * costs a backup its size rather than costing the user anything.
  */
 
-import { Directory, File } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 
-import { AUDIO_DIR } from './recitation';
 import type { Reciter } from './reciters';
+
+/**
+ * Where downloaded audio lives. Documents rather than Caches, because §4.3's
+ * explicit download is a promise about the future and the OS may not honour a
+ * promise made in a cache.
+ *
+ * This is the only thing the audio layer puts on disk now. It used to share the
+ * directory with a `manifests/` cache of fetched timing data; those are bundled
+ * in `quran.db` since the corpus started carrying recitations, so there is
+ * nothing here but the audio itself.
+ */
+export const AUDIO_DIR = new Directory(Paths.document, 'audio');
 
 /** `1:1` -> `001001`, the key both audio CDNs name their files by. */
 export function ayahFileKey(surah: number, ayah: number): string {

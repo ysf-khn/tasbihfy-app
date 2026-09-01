@@ -4,7 +4,7 @@ import { Alert, FlatList, Pressable, StyleSheet, Switch, View } from 'react-nati
 
 import { surahDownloadState } from '@/audio/files';
 import { useAudioSettings } from '@/audio/preferences';
-import { RECITERS } from '@/audio/reciters';
+import { useReciters, type Reciter } from '@/audio/reciters';
 import { HeadingRule } from '@/components/geometry/ornaments';
 import { Text } from '@/components/ui/text';
 import {
@@ -17,6 +17,7 @@ import {
   usePackManager,
   usePackProgress,
 } from '@/packs';
+import { useQuranDb } from '@/quran/db';
 import { useChapters } from '@/quran/hooks';
 import { withAlpha } from '@/theme/color-utils';
 import { useColors } from '@/theme/theme-provider';
@@ -40,16 +41,20 @@ export default function DownloadsScreen() {
   const chapters = useChapters();
   const manager = usePackManager();
   const audio = useAudioSettings();
+  const reciters = useReciters();
   const [showAll, setShowAll] = useState(false);
 
   const lines = useMemo(
-    () => storageLines(RECITERS),
+    () => storageLines(reciters),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the disk changes under us; the manager's progress is the signal.
-    [manager.progress]
+    [manager.progress, reciters]
   );
   const total = lines.reduce((sum, line) => sum + line.bytes, 0);
 
-  const surahs = showAll ? chapters : chapters.slice(0, 12);
+  // No reciter means no recitation data in this build, so there is nothing to
+  // download — the storage section above still has something to say, but a list
+  // of 114 download buttons that cannot resolve a URL does not.
+  const surahs = !audio.reciter ? [] : showAll ? chapters : chapters.slice(0, 12);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.base100 }]}>
@@ -121,8 +126,15 @@ export default function DownloadsScreen() {
             </View>
 
             <View>
-              <Text variant="heading">Recitation · {audio.reciter.name}</Text>
+              <Text variant="heading">
+                {audio.reciter ? `Recitation · ${audio.reciter.name}` : 'Recitation'}
+              </Text>
               <HeadingRule />
+              {audio.reciter ? null : (
+                <Text variant="caption" style={styles.muted}>
+                  This build has no recitation data.
+                </Text>
+              )}
             </View>
           </View>
         }
@@ -144,25 +156,47 @@ export default function DownloadsScreen() {
             </Pressable>
           ) : null
         }
-        renderItem={({ item }) => (
-          <SurahRow surah={item.id} name={item.nameSimple} ayahs={item.versesCount} />
-        )}
+        renderItem={({ item }) =>
+          audio.reciter ? (
+            <SurahRow
+              reciter={audio.reciter}
+              surah={item.id}
+              name={item.nameSimple}
+              ayahs={item.versesCount}
+            />
+          ) : null
+        }
       />
     </View>
   );
 }
 
-function SurahRow({ surah, name, ayahs }: { surah: number; name: string; ayahs: number }) {
+/**
+ * The reciter comes in as a prop rather than out of `useAudioSettings()` again:
+ * the screen has already established there is one, and a row that re-derives it
+ * would have to re-establish that 114 times.
+ */
+function SurahRow({
+  reciter,
+  surah,
+  name,
+  ayahs,
+}: {
+  reciter: Reciter;
+  surah: number;
+  name: string;
+  ayahs: number;
+}) {
   const colors = useColors();
-  const audio = useAudioSettings();
+  const quranDb = useQuranDb();
   const manager = usePackManager();
-  const id = audioPackId(audio.reciter.key, surah);
+  const id = audioPackId(reciter.key, surah);
   const progress = usePackProgress(id);
 
   const state = useMemo(
-    () => surahDownloadState(audio.reciter, surah, ayahs),
+    () => surahDownloadState(reciter, surah, ayahs),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the files change under us; progress is the signal.
-    [audio.reciter, surah, ayahs, progress.status, progress.fraction]
+    [reciter, surah, ayahs, progress.status, progress.fraction]
   );
 
   const busy = isBusy(progress.status);
@@ -197,7 +231,7 @@ function SurahRow({ surah, name, ayahs }: { surah: number; name: string; ayahs: 
               {
                 text: 'Delete',
                 style: 'destructive',
-                onPress: () => removeSurahAudio(audio.reciter, surah),
+                onPress: () => removeSurahAudio(reciter, surah),
               },
             ])
           }
@@ -216,7 +250,7 @@ function SurahRow({ surah, name, ayahs }: { surah: number; name: string; ayahs: 
               : manager.start({
                   id,
                   kind: 'audio',
-                  run: (context) => downloadSurahAudio(audio.reciter, surah, ayahs, context),
+                  run: (context) => downloadSurahAudio(quranDb, reciter, surah, ayahs, context),
                 })
           }
           style={({ pressed }) => [

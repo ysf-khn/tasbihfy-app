@@ -30,9 +30,14 @@ function inferKind(tables: DiscoveredFile['tables']): SourceKind | null {
   if (has('pages') && has('info')) return 'mushaf_layout';
 
   if (has('verses')) {
-    // Both the script export and the ayah-metadata export use `verses`; the
-    // metadata one carries a words_count column.
-    return columnsOf('verses').includes('words_count') ? 'meta_verses' : 'verses';
+    // Three different exports use a `verses` table and only the columns tell
+    // them apart: the ayah-metadata one carries `words_count`, the
+    // ayah-recitation one carries `audio_url`, and the script one carries
+    // neither. Without the `audio_url` test a recitation resolves as a script
+    // export and its `text` column does not exist.
+    const columns = columnsOf('verses');
+    if (columns.includes('audio_url')) return 'recitation';
+    return columns.includes('words_count') ? 'meta_verses' : 'verses';
   }
   if (has('words')) return 'words';
   if (has('translation')) return 'translation';

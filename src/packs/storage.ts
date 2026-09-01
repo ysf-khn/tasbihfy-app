@@ -7,7 +7,6 @@
  */
 
 import { audioBytes, deleteSurahAudio } from '@/audio/files';
-import { manifestBytes } from '@/audio/recitation';
 import type { Reciter } from '@/audio/reciters';
 
 import { deleteTafsirPack, TAFSIRS, tafsirPackBytes } from './tafsir';
@@ -31,30 +30,20 @@ export function formatBytes(bytes: number): string {
 /**
  * Every downloaded thing, largest first.
  *
- * The recitation manifests are listed separately and are tiny, but they are
- * listed: a storage screen that hides a category is a storage screen someone
- * will stop trusting the first time the numbers do not add up.
+ * Word timings used to appear here as their own line, because they were fetched
+ * and cached on disk. They ship inside the app now, so they are not a download
+ * and this screen would be lying if it still charged the user for them.
  */
 export function storageLines(reciters: readonly Reciter[]): StorageLine[] {
   const lines: StorageLine[] = [];
 
   const audio = audioBytes();
-  const manifests = manifestBytes();
-  if (audio > manifests) {
+  if (audio > 0) {
     lines.push({
       key: 'audio',
       label: 'Recitation',
       detail: reciters.map((reciter) => reciter.name).join(', '),
-      bytes: audio - manifests,
-      remove: null,
-    });
-  }
-  if (manifests > 0) {
-    lines.push({
-      key: 'manifests',
-      label: 'Recitation timings',
-      detail: 'Word timings, so highlight works offline',
-      bytes: manifests,
+      bytes: audio,
       remove: null,
     });
   }

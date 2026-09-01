@@ -167,6 +167,83 @@ if (!hasLayoutTables) {
   }
 }
 
+// --- Recitations ------------------------------------------------------------
+//
+// Unlike a layout, a build with none of these is not a usable app with a
+// feature switched off — it is an app with no audio at all, because there is
+// nowhere else for a URL to come from since the API dependency went. So an
+// empty catalogue is a FAIL here, not a skip.
+
+const hasRecitationTables =
+  one<{ n: number }>(
+    "SELECT COUNT(*) n FROM sqlite_master WHERE type = 'table' AND name = 'recitations'"
+  ).n === 1;
+
+const recitations = !hasRecitationTables
+  ? []
+  : all<{ id: number; key: string; name: string; url_template: string | null }>(
+      'SELECT id, key, name, url_template FROM recitations ORDER BY id'
+    );
+
+console.log('\nRECITATIONS');
+if (!hasRecitationTables) {
+  console.log('  --   this database predates the recitation tables — rebuild it with');
+  console.log('       `npm run data:build`.');
+} else {
+  check('reciters bundled', recitations.length > 0, true, 'audio is dead without at least one');
+  if (recitations.length > 0) {
+    check(
+      'exactly one default reciter',
+      one<{ n: number }>('SELECT COUNT(*) n FROM recitations WHERE is_default = 1').n,
+      1
+    );
+  }
+  // One row per ayah of whatever corpus was built — 6,236 against real QUL
+  // sources, fewer against the fixtures.
+  const corpusAyahs = one<{ n: number }>('SELECT COUNT(*) n FROM verses').n;
+  for (const recitation of recitations) {
+    check(
+      `${recitation.key} ayahs`,
+      one<{ n: number }>('SELECT COUNT(*) n FROM ayah_recitations WHERE recitation_id = ?', recitation.id)
+        .n,
+      corpusAyahs
+    );
+    // Every ayah must resolve to a URL somehow — its own, or the template.
+    check(
+      `${recitation.key} ayahs with no URL`,
+      recitation.url_template
+        ? 0
+        : one<{ n: number }>(
+            'SELECT COUNT(*) n FROM ayah_recitations WHERE recitation_id = ? AND url IS NULL',
+            recitation.id
+          ).n,
+      0
+    );
+    // A segment blob is 10 bytes per word, so a length that is not a multiple
+    // of 10 means the packing and the unpacking disagree — which would show up
+    // as a highlight drifting rather than as an error.
+    check(
+      `${recitation.key} malformed segment blobs`,
+      one<{ n: number }>(
+        'SELECT COUNT(*) n FROM ayah_recitations WHERE recitation_id = ? AND LENGTH(segments) % 10 <> 0',
+        recitation.id
+      ).n,
+      0
+    );
+    // Timings are useless if they point at words the corpus does not have. The
+    // trailing ayah-number glyph is a word row with no segment, so segments per
+    // ayah may be fewer than words — never more.
+    check(
+      `${recitation.key} ayahs with timings`,
+      one<{ n: number }>(
+        'SELECT COUNT(*) n FROM ayah_recitations WHERE recitation_id = ? AND LENGTH(segments) > 0',
+        recitation.id
+      ).n,
+      corpusAyahs
+    );
+  }
+}
+
 // --- Font coverage ----------------------------------------------------------
 //
 // Which face renders which script. Must stay in step with `arabicFontFamily`

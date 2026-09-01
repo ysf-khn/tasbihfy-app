@@ -214,6 +214,57 @@ export interface MushafPage {
   surahs: number[];
 }
 
+/**
+ * A reciter the app can play, as the bundled corpus knows them (spec §4.3).
+ *
+ * The *audio* is not bundled and never will be — one full recitation is 300 MB+
+ * (§4.2). What is bundled is where each ayah's file lives and when each word
+ * inside it is said, which is ~0.9 MB per reciter and is what used to require a
+ * third-party API at runtime.
+ *
+ * `key` is the manifest key and is what preferences persist; `id` is assigned
+ * at build time and is not, for the same reason as `TranslationSource.id`.
+ */
+export interface Recitation {
+  id: number;
+  key: string;
+  name: string;
+  nameArabic: string;
+  /** Murattal is measured recitation; mujawwad is the ornamented style. */
+  style: 'murattal' | 'mujawwad';
+  qulUrl: string;
+  isDefault: boolean;
+}
+
+/**
+ * A word's window inside its ayah's audio file, in milliseconds.
+ *
+ * `position` is the corpus's own 1-based `Word.position`, which is aligned
+ * across all four scripts — so a highlight computed from it is correct whatever
+ * script the reader is set to, and correct in page mode too (§6.11).
+ *
+ * Not every word has one. QUL occasionally merges a run of words into a single
+ * segment labelled with the last of them, and the trailing ayah-number glyph
+ * never has one because it is a numeral rather than scripture (§6.4).
+ */
+export interface RecitedWord {
+  position: number;
+  startMs: number;
+  endMs: number;
+}
+
+/** One ayah of one reciter's recitation: where the audio is, and its timings. */
+export interface RecitedAyah {
+  verseId: number;
+  surah: number;
+  ayah: number;
+  /** Absolute URL. Resolved from the reciter's template at read time. */
+  url: string;
+  /** Seconds, as QUL ships it. Null when the export did not carry one. */
+  durationSeconds: number | null;
+  words: RecitedWord[];
+}
+
 /** A credit line for the in-app credits screen (spec §4.1). */
 export interface Attribution {
   key: string;

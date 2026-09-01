@@ -269,5 +269,49 @@ make(
   db.close();
 }
 
+// --- Ayah recitation (ExportAyahRecitation) ---------------------------------
+//
+// The audio URL and the word timings for every ayah, which is what ships in
+// `quran.db` so playback needs no API (spec §4.3). Two properties of the real
+// export are reproduced deliberately, because the builder is written against
+// both and a fixture that smoothed them over would not exercise it:
+//
+//  - `ayah_number` is a **global** 1..N counter that does not reset per surah,
+//    so it disagrees with the ayah in `audio_url` for everything after surah 1;
+//  - `segments` is a JSON string of `[ordinal, wordPosition, startMs, endMs]`
+//    with the numbers as strings, and the ordinal is not the word position.
+{
+  const path = join(OUT_DIR, 'ayah-recitation-alafasy-recitation.db');
+  rmSync(path, { force: true });
+  const db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE verses (surah_number INTEGER, ayah_number INTEGER, audio_url TEXT,
+      duration INTEGER, segments TEXT);
+  `);
+  const insert = db.prepare(
+    'INSERT INTO verses (surah_number, ayah_number, audio_url, duration, segments) VALUES (?, ?, ?, ?, ?)'
+  );
+
+  const WORD_MS = 800;
+  db.exec('BEGIN');
+  verses.forEach((verse, index) => {
+    const key = `${String(verse.surah).padStart(3, '0')}${String(verse.ayah).padStart(3, '0')}`;
+    const segments: string[][] = [];
+    for (let word = 1; word <= WORDS_PER_AYAH; word++) {
+      const start = (word - 1) * WORD_MS + 100;
+      segments.push([String(word - 1), String(word), String(start), String(start + WORD_MS - 10)]);
+    }
+    insert.run(
+      verse.surah,
+      index + 1, // global, not per surah — this is the real export's shape
+      `https://audio.example.test/Alafasy/mp3/${key}.mp3`,
+      Math.ceil((WORDS_PER_AYAH * WORD_MS) / 1000),
+      JSON.stringify(segments)
+    );
+  });
+  db.exec('COMMIT');
+  db.close();
+}
+
 console.log(`Wrote fixture sources to ${OUT_DIR}/`);
 console.log(`Build against them with:\n  QUL_SOURCES=${OUT_DIR} QUL_OUTPUT=.tmp/quran.db npm run data:build`);

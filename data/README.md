@@ -66,16 +66,25 @@ If you would rather ship a different Urdu, Mufti Taqi Usmani is
 [translation/153](https://qul.tarteel.ai/resources/translation/153) — update
 `manifest.ts` and `TRANSLATION_META` together if you swap any of these.
 
-### Mushaf page layout (1, optional but wanted — spec §6.11 stage 1)
+### Mushaf page layouts (2, optional but wanted — spec §6.11 stage 1)
 
-| Resource                        | Link                                              |
-| ------------------------------- | ------------------------------------------------- |
-| KFGQPC V2 layout (1421H print)  | https://qul.tarteel.ai/resources/mushaf-layout/10 |
+| Resource                             | Link                                              |
+| ------------------------------------ | ------------------------------------------------- |
+| KFGQPC V2 layout (1421H print)       | https://qul.tarteel.ai/resources/mushaf-layout/10 |
+| IndoPak 16 lines layout (Taj Company)| https://qul.tarteel.ai/resources/mushaf-layout/11 |
 
-Take the **SQLite** download. This is the *line table* — 604 pages × 15 lines,
-a few hundred KB — and it is the whole of stage 1: page numbers in the reader
-header, page-based jump navigation, per-page bookmarks, and progress read as
-"page 47 of 604" instead of an ayah count.
+Take the **SQLite** download. This is the *line table* — 604 pages × 15 lines
+for the Madani, a few hundred KB — and it is the whole of stage 1: page numbers
+in the reader header, page-based jump navigation, per-page bookmarks, and
+progress read as "page 47 of 604" instead of an ayah count.
+
+**Two layouts, because the two readerships read different books.** §4.2 already
+defaults the *script* to IndoPak across PK, IN, BD, LK, NP and AF, and an
+IndoPak reader's mushaf is the 16-line Taj print, not the 604-page Madani.
+Neither is "the" page number — see §6.11 and `MUSHAF_META`. QUL publishes five
+IndoPak layouts (16-line Taj is 11; 15-line Qudratullah 12; 13-line Qudratullah
+236; 13-line Taj 313; 9-line Gaba 571) and three more KFGQPC prints; adding one
+is a `SOURCES` row, a `MUSHAF_META` entry and a rebuild.
 
 The **fonts** that make a page look printed are a different thing entirely:
 hundreds of per-page glyph files, tens of MB per layout, and a downloadable
@@ -83,6 +92,50 @@ pack (spec §4.3), never a bundled source. That is stage 2, post-launch.
 
 A build with no layout is a working app with the page features switched off,
 not a broken one — `data:verify` reports it as a skip.
+
+### Recitations (as many as you want — spec §4.3, §6.4)
+
+Not the audio. Each of these is 6,236 rows of `audio_url` + `duration` +
+`segments`, which is where each ayah's file lives and when each word inside it
+is said. About 2.5 MB to download and **1.4 MB in the built database**, once
+the URLs collapse to a template and the segments to a packed blob.
+
+Take the **"Ayah by Ayah"** download with segments, from
+https://qul.tarteel.ai/resources/recitation — filter by the *With segments*
+tag. A "Surah by Surah" export gives one file per surah with timings measured
+into it; that is M4's Listen shape (§6.9), not the reader's engine, which plays
+from an ayah, repeats one and autoplays to the next.
+
+| Reciter                     | Link                                            |
+| --------------------------- | ----------------------------------------------- |
+| Mishary Rashid Alafasy      | https://qul.tarteel.ai/resources/recitation/118 |
+| Mahmoud Khalil Al-Husary    | https://qul.tarteel.ai/resources/recitation/110 |
+| Abdul Basit Abdul Samad     | https://qul.tarteel.ai/resources/recitation/114 |
+| Abdur-Rahman As-Sudais      | https://qul.tarteel.ai/resources/recitation/102 |
+| Saud Al-Shuraim             | https://qul.tarteel.ai/resources/recitation/107 |
+| Maher Al-Mu'aiqly           | https://qul.tarteel.ai/resources/recitation/113 |
+| Muhammad Siddiq Al-Minshawi | https://qul.tarteel.ai/resources/recitation/108 |
+| Abu Bakr Al-Shatri          | https://qul.tarteel.ai/resources/recitation/117 |
+| Saad Al-Ghamdi              | https://qul.tarteel.ai/resources/recitation/119 |
+| Yasser Al-Dosari            | https://qul.tarteel.ai/resources/recitation/103 |
+| Hani Ar-Rifai               | https://qul.tarteel.ai/resources/recitation/104 |
+| Mohamed Al-Tablawi          | https://qul.tarteel.ai/resources/recitation/106 |
+| Khalifa Al-Tunaiji          | https://qul.tarteel.ai/resources/recitation/109 |
+
+Every one is optional, and the reciter picker is whatever is present. But a
+build with **none** has no audio at all — since the timings and URLs stopped
+coming from an API there is nowhere else for a URL to come from — so
+`data:verify` fails on an empty catalogue rather than skipping it. Add a
+reciter QUL has and this list does not by adding a `RECITERS` entry in
+`manifest.ts` with a `match` pattern for their file name.
+
+**One gotcha, and it is silent.** QUL's ayah-recitation export numbers ayahs
+*globally*: `ayah_number` runs 1..6236 across the whole mushaf and does not
+reset per surah, so 2:1 is row 8 and carries `ayah_number = 8`. Reading it as
+the ayah within its surah misaligns every surah after Al-Fatiha while the row
+count stays 6,236 and every ayah still has audio. The builder takes the verse
+from the row's position and cross-checks it against the six-digit key in
+`audio_url`; they must agree or the build fails.
 
 ### Metadata (8, from one page)
 
@@ -172,7 +225,8 @@ separate files, as in spec §4.3.
 | `verse_transliterations` | Ayah-level English transliteration                            |
 | `translation_sources`, `translations` | The bundled translations                         |
 | `verse_search`           | FTS5 index, `rowid` = `verses.id`                             |
-| `mushaf_layouts`, `mushaf_lines` | One bundled page layout, one row per line (spec §6.11 stage 1) |
+| `mushaf_layouts`, `mushaf_lines` | Each bundled page layout, one row per line (spec §6.11 stage 1) |
+| `recitations`, `ayah_recitations` | Each bundled reciter, and per ayah their audio URL and packed word timings (spec §4.3) |
 | `verse_pages`            | Which page each ayah starts on, per layout — derived at build time |
 | `attributions`           | Per-resource credit for the in-app credits screen (spec §4.1) |
 | `build_meta`             | Schema version, build time, which scripts and sources went in |

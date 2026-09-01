@@ -256,9 +256,23 @@ M3 built both. `src/audio/` is the engine; `src/packs/` is §4.3's download mana
 - **The playhead is not React state.** Word highlight needs it ten times a second; state would
   re-render every ayah card at that rate. It goes through a small external store, and only the ayah
   being recited subscribes (`usePlayheadMs`).
-- **One manifest per surah carries both the file URLs and the word timestamps** (`recitation.ts`),
-  fetched once and cached. That is why word highlight works streamed as well as downloaded, and why
-  no reciter's CDN path is hard-coded — they are not all on the same host.
+- **The reciters and their timings are bundled, not fetched.** `quran.db` carries a
+  `recitations` / `ayah_recitations` pair per reciter — every ayah's audio URL and its word
+  timings — for about 1.4 MB each, so `recitation.ts` is a synchronous read and **the only network
+  operation left in the audio layer is downloading the audio itself**. Word highlight therefore
+  works on a first play, streamed, and on a plane. `src/audio/reciters.ts` is a query, not a list:
+  adding a reciter is a QUL download plus `npm run data:build`, never an edit there.
+- **No CDN path is written down anywhere.** Each reciter's URL template is derived from their own
+  export at build time and proved against all 6,236 of their rows, so a reciter who moves host
+  moves with the next rebuild instead of becoming a silent 404. They are not all on the same host.
+- **QUL's ayah-recitation export numbers ayahs globally** — `ayah_number` runs 1..6236 and does not
+  reset per surah, so 2:1 is row 8. Reading it as the ayah within the surah misaligns everything
+  after Al-Fatiha, silently. The builder derives the verse from row position and cross-checks the
+  key in `audio_url`.
+- **`QURAN_SCHEMA_VERSION` in `src/quran/db.tsx` must equal `SCHEMA_VERSION` in
+  `data/pipeline/build.ts`.** They are separate TypeScript projects and nothing but a comment keeps
+  them in step; a drift is not a degraded feature, it is a launch that throws before the first
+  query.
 - **Ayah-level audio, not surah-level.** The reader plays *from* an ayah, repeats one, autoplays to
   the next and highlights words inside one. M4's continuous listening can use chapter files.
 - **The player claims what it recites.** §4.4's `source` exists so the same ayah is not counted
@@ -282,7 +296,9 @@ M3 built both. `src/audio/` is the engine; `src/packs/` is §4.3's download mana
   printed page's real line breaks using the corpus's own Unicode words; stage 2's glyph fonts are a
   post-launch pack.
 - **Nothing stores a page.** A page is a property of the layout (§6.11), so bookmarks, last-read and
-  the ledger all store the verse and a page is derived for display.
+  the ledger all store the verse and a page is derived for display. Two layouts ship — the 604-page
+  Madani and the 16-line IndoPak Taj — because §4.2 already defaults the *script* to IndoPak across
+  the subcontinent and those readers' mushaf is not the Madani one. Neither is "the" page number.
 - **Reading position lives in the user DB now**, not MMKV. `src/quran/position.ts` is still the only
   module that knows where, exactly as it promised.
 - The verse action sheet is long-press only. Five permanent buttons under every ayah would make the
