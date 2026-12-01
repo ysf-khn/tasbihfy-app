@@ -24,7 +24,14 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { newId } from './id';
-import { ORDER_GAP } from './schema';
+import { ORDER_GAP, USER_TABLES } from './schema';
+
+
+/**
+ * The tables a hook over collections watches. A **module-level constant** — a
+ * fresh array would re-subscribe on every render (§4.4).
+ */
+export const COLLECTION_TABLES = [USER_TABLES.collections, USER_TABLES.collectionItems] as const;
 
 export interface CollectionItem {
   id: string;

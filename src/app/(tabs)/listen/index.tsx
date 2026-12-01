@@ -1,10 +1,13 @@
-import { useMemo } from 'react';
+import { Link } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { usePlayback } from '@/audio/player';
 import { useAudioSettings } from '@/audio/preferences';
 import { downloadedSurahs } from '@/audio/files';
 import { useReciters, type Reciter } from '@/audio/reciters';
+import { collectionQueue, wholeSurahOf } from '@/audio/playlists';
+import { AddToPlaylistSheet } from '@/components/audio/add-to-playlist';
 import { clock } from '@/components/audio/scrubber';
 import { StarBadge } from '@/components/geometry/star-badge';
 import { ScreenHeader, ScreenRoot } from '@/components/ui/screen';
@@ -12,9 +15,11 @@ import { Text } from '@/components/ui/text';
 import { useQuranDb } from '@/quran/db';
 import { getChapters, getSurahTracks } from '@/quran/queries';
 import type { Chapter } from '@/quran/types';
+import type { Collection } from '@/user/collections';
+import { useCollections } from '@/user/hooks';
 import { withAlpha } from '@/theme/color-utils';
 import { useColors } from '@/theme/theme-provider';
-import { MIN_TOUCH_TARGET, spacing } from '@/theme/tokens';
+import { MIN_TOUCH_TARGET, radii, spacing } from '@/theme/tokens';
 import { fontFamily } from '@/theme/typography';
 
 /**
@@ -43,12 +48,14 @@ import { fontFamily } from '@/theme/typography';
  *   reciter (§6.12 learns it from what you play rather than asking at
  *   onboarding), which the reader uses too.
  *
- * **Not built yet, and named rather than quietly missing:** the built-in
- * collections (Juz 'Amma, Al-Kahf, Al-Mulk & As-Sajdah, Ayatul Kursi) and
- * custom playlists. Those are not a screen, they are a data model — §4.4 has no
- * playlists table, §7.3's sync list does not mention them, and §6.7's plans
- * (M6) need the collections to be objects a plan can point at rather than rows
- * hardcoded here. That schema is worth deciding deliberately.
+ * **Collections sit above the track list.** §6.9's shipped sets and the user's
+ * playlists are the same kind of object (§4.4), so they are one row of cards
+ * rather than two sections — and they come first, because "put on Al-Mulk" is a
+ * more common intent than "find surah 67".
+ *
+ * **The thirty juz are not among them.** They live in the corpus rather than in
+ * the collections table, for the reason `src/user/collections.ts` gives.
+ * Listing them here is a separate read and is not built yet.
  */
 export default function ListenScreen() {
   const colors = useColors();
@@ -59,6 +66,23 @@ export default function ListenScreen() {
 
   const reciter = settings.reciter;
   const chapters = useMemo(() => getChapters(db), [db]);
+  const collections = useCollections();
+  /** The surah whose long-press sheet is open, or null. */
+  const [adding, setAdding] = useState<Chapter | null>(null);
+
+  const playCollection = (collection: Collection) => {
+    if (!playback) return;
+    // A collection that *is* one whole surah plays as one file; anything else
+    // is an ayah queue, because mixed ranges cannot be surah files at all.
+    // `src/audio/playlists.ts` carries the argument.
+    const surah = wholeSurahOf(db, collection);
+    if (surah !== null) {
+      playback.playSurah(surah);
+      return;
+    }
+    const queue = collectionQueue(db, collection);
+    if (queue.length > 0) playback.playFrom(queue[0], queue);
+  };
 
   // Durations for the gapless recording, where there is one. Keyed by surah so
   // the row read is a lookup rather than a scan of 114.
@@ -107,6 +131,7 @@ export default function ListenScreen() {
               activeKey={reciter.key}
               onPick={settings.setReciterKey}
             />
+            <CollectionShelf collections={collections} onPlay={playCollection} />
           </View>
         }
         renderItem={({ item }) => (
@@ -116,14 +141,106 @@ export default function ListenScreen() {
             downloaded={offline.has(item.id)}
             playing={playback?.current?.surah === item.id}
             onPress={() => playback?.playSurah(item.id)}
+            onLongPress={() => setAdding(item)}
           />
         )}
         ItemSeparatorComponent={() => (
           <View style={[styles.separator, { backgroundColor: colors.base300 }]} />
         )}
       />
+
+      {/*
+        Adding a surah to a playlist is a long-press rather than a button on
+        every row, for the same reason the reader's verse sheet is long-press
+        only: a control beside all 114 rows would make the list a control panel.
+      */}
+      <AddToPlaylistSheet
+        surah={adding?.id ?? null}
+        surahName={adding?.nameSimple ?? ''}
+        ayahCount={adding?.versesCount ?? 0}
+        onClose={() => setAdding(null)}
+      />
     </ScreenRoot>
   );
+}
+
+/**
+ * The collections row — §6.9's shipped sets and the user's playlists together,
+ * because §4.4 makes them one kind of object.
+ *
+ * **Tapping plays; the chevron opens.** A collection is something you put on,
+ * so the card's own press is play and editing is one step further in. That is
+ * the reverse of the track list, and only because a playlist, unlike a surah,
+ * has an inside worth looking at.
+ */
+function CollectionShelf({
+  collections,
+  onPlay,
+}: {
+  collections: Collection[];
+  onPlay: (collection: Collection) => void;
+}) {
+  const colors = useColors();
+  if (collections.length === 0) return null;
+
+  return (
+    <View style={styles.section}>
+      <Text variant="heading">Collections</Text>
+      <FlatList
+        horizontal
+        data={collections}
+        keyExtractor={(collection) => collection.id}
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.shelf}
+        renderItem={({ item }) => (
+          <View
+            style={[
+              styles.collection,
+              { backgroundColor: colors.base200, borderColor: withAlpha(colors.baseContent, 0.1) },
+            ]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Play ${item.name}`}
+              onPress={() => onPlay(item)}
+              style={({ pressed }) => [styles.collectionBody, pressed && { opacity: 0.6 }]}>
+              <Text variant="bodyStrong" numberOfLines={2}>
+                {item.name}
+              </Text>
+              <Text variant="caption" style={styles.muted}>
+                {occasionLabel(item)}
+              </Text>
+            </Pressable>
+
+            <Link
+              href={{ pathname: '/listen/[collection]', params: { collection: item.id } }}
+              asChild
+              push>
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`Open ${item.name}`}
+                style={({ pressed }) => [styles.collectionOpen, pressed && { opacity: 0.5 }]}>
+                <Text variant="caption" style={{ color: withAlpha(colors.baseContent, 0.6) }}>
+                  ›
+                </Text>
+              </Pressable>
+            </Link>
+          </View>
+        )}
+      />
+    </View>
+  );
+}
+
+/**
+ * §6.9's parentheticals are the reason a set exists — "(for Fridays)",
+ * "(night)" — so they are shown rather than dropped. Everything else falls back
+ * to its size, which is the next most useful thing to know before pressing play.
+ */
+function occasionLabel(collection: Collection): string {
+  if (collection.occasion === 'friday') return 'For Fridays';
+  if (collection.occasion === 'night') return 'For the night';
+  const count = collection.items.length;
+  return count === 1 ? '1 passage' : `${count} passages`;
 }
 
 /**
@@ -217,12 +334,14 @@ function TrackRow({
   downloaded,
   playing,
   onPress,
+  onLongPress,
 }: {
   chapter: Chapter;
   durationSeconds: number | null;
   downloaded: boolean;
   playing: boolean;
   onPress: () => void;
+  onLongPress: () => void;
 }) {
   const colors = useColors();
 
@@ -233,6 +352,7 @@ function TrackRow({
         downloaded ? ', downloaded' : ''
       }`}
       onPress={onPress}
+      onLongPress={onLongPress}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.base200 }]}>
       <StarBadge size={34} fill={playing ? colors.primary : withAlpha(colors.baseContent, 0.07)}>
         <Text
@@ -279,7 +399,27 @@ function TrackRow({
 const styles = StyleSheet.create({
   list: { paddingBottom: spacing.huge },
   header: { padding: spacing.lg, gap: spacing.lg },
+  section: { gap: spacing.sm },
   shelf: { gap: spacing.md, paddingVertical: spacing.xs },
+  collection: {
+    width: 168,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: radii.card,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  collectionBody: {
+    flex: 1,
+    gap: 2,
+    padding: spacing.md,
+    minHeight: MIN_TOUCH_TARGET + spacing.md,
+  },
+  collectionOpen: {
+    width: MIN_TOUCH_TARGET - spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'stretch',
+  },
   card: { width: 84, alignItems: 'center', gap: spacing.xs },
   row: {
     flexDirection: 'row',

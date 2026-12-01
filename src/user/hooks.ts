@@ -30,6 +30,12 @@ import {
   todayKey,
   type DayKey,
 } from './day';
+import {
+  COLLECTION_TABLES,
+  getCollectionByKey,
+  getCollections,
+  type Collection,
+} from './collections';
 import { useUserDb, useUserQuery } from './db';
 import { DHIKR_TABLES, getDhikr, getDhikrs, getSessionsForDay, openSession } from './dhikrs';
 import { getGoalMap, getGoals, progressFor } from './goals';
@@ -301,4 +307,34 @@ export function useCounterSession(dhikrId: string | null): {
   const session = restarted?.dhikrId === dhikrId ? restarted : opened;
 
   return { session, restart };
+}
+
+// --- Collections and playlists (§6.9) ----------------------------------------
+
+/**
+ * Every collection, shipped and user-made, in order.
+ *
+ * Re-reads whenever either table changes, so a rename or a reorder lands on
+ * the Listen tab without anything having to tell it. The read is synchronous
+ * and small — §9 wants local content on screen with no skeleton.
+ */
+export function useCollections(): Collection[] {
+  return useUserQuery(COLLECTION_TABLES, getCollections);
+}
+
+/** One collection by its row id — what a detail screen is routed with. */
+export function useCollection(id: string | undefined): Collection | null {
+  return useUserQuery(
+    COLLECTION_TABLES,
+    (db) => (id ? (getCollections(db).find((entry) => entry.id === id) ?? null) : null),
+    [id]
+  );
+}
+
+/**
+ * One collection by its stable key — what a plan (§6.7, M6) and Home's
+ * occasion cards point at, since a uuid differs per device.
+ */
+export function useCollectionByKey(presetKey: string): Collection | null {
+  return useUserQuery(COLLECTION_TABLES, (db) => getCollectionByKey(db, presetKey), [presetKey]);
 }
