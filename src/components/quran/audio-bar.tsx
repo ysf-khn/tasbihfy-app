@@ -10,11 +10,16 @@ import { MIN_TOUCH_TARGET, radii, spacing } from '@/theme/tokens';
 /**
  * The reader's transport (spec §6.4's audio controls).
  *
- * **Not the mini-player.** §6.9's mini-player is a global surface over the tab
- * bar and is unsettled for Android and iOS < 26 (`NAVIGATION.md`, M4). This bar
- * lives inside the reader's own stack, above its own content, which is exactly
- * the composition M4 will generalise — the state it draws already comes from
- * the one engine above the tabs, so nothing here has to move when it does.
+ * **Not the mini-player.** §6.9's mini-player is the global surface, now settled
+ * (`src/components/audio/mini-player.tsx`), and the reader does not get one:
+ * §6.4's controls take over here, which is why the reader builds its own root
+ * instead of going through `ScreenRoot`. This bar is the richer one — repeat,
+ * speed, follow, word highlight — and the mini-player is the compact one.
+ *
+ * One divergence from §6.9 is deliberate and open: the spec hides the
+ * mini-player in the reader only *for the surah currently playing*, so reading
+ * one surah while another plays should show it. This bar shows regardless. It is
+ * an M4 refinement, not a mechanism problem.
  *
  * It appears only once something is playing. A permanent transport on a reading
  * screen is a player with text beside it, which is the thing §6.9 keeps Listen

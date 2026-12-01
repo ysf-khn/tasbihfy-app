@@ -63,25 +63,52 @@ These are obligations, not notes. Each one is a thing that breaks if ignored.
    Quran tab's own stack rather than floating, which is exactly the shape
    consequence 2 will have to generalise.
 
-2. **The mini-player has no single implementation, and this is the main
-   engineering risk.** `NativeTabs.BottomAccessory` is exactly Apple's
-   `UITabBarController.bottomAccessory` — the Apple Music slot — but it is
-   **iOS 26+ only**. Android and older iOS have no equivalent, so a second
-   mechanism is needed there: either an absolutely-positioned bar in the root
-   layout floating above the native tab bar, or the player composed into each
-   tab's stack over shared state.
+2. **The mini-player has two mounts, and the tab bar's height is never one of
+   the inputs.** ~~This was the main engineering risk.~~ **Settled 2026-12-01**,
+   at the start of M4. `src/components/audio/mini-player.tsx` carries the
+   argument; this is the shape.
 
-   Building the shell narrowed this, and not in the comfortable direction. **The
-   tab bar's height cannot be measured** — the API documents this as a known
-   limitation, because the bar is not always at the bottom (iPad, Vision Pro)
-   and there is no layout callback yet. So the floating-bar option cannot
-   position itself against the bar it floats above, which leaves composing the
-   player into each tab's stack as the likely answer. Note also that
-   `BottomAccessory` renders **two copies** of its content — `regular` and
-   `inline` placements, via `NativeTabs.BottomAccessory.usePlacement()` — and
-   state is not shared between them, so mini-player state must live outside the
-   component regardless. Settle this before M4; it is the reason the JS tab bar
-   was the alternative.
+   `NativeTabs.BottomAccessory` is exactly Apple's
+   `UITabBarController.bottomAccessory` — the Apple Music slot — but it is
+   **iOS 26+ only**: `react-native-screens` implements it in `TabsHost.ios` and
+   nowhere else. The obvious fallback for Android and older iOS, a bar in the
+   root layout floating above the tab bar, is impossible, because **the tab
+   bar's height cannot be measured** — a documented limitation, since the bar is
+   not always at the bottom (iPad, Vision Pro) and there is no layout callback
+   yet. A floating bar cannot find the edge it floats on.
+
+   The answer is to stop treating the mini-player as something that sits above
+   the tab bar and treat it as **the last row of a tab screen's own content
+   box**, which is a box that already ends where the bar begins:
+
+   - **Android** — `expo-router` wraps each tab's content in screens'
+     `SafeAreaView` with `edges={{ bottom: true }}`, and Material's
+     `BottomNavigationView` takes its height out of the content area rather than
+     overlaying it. In-flow at the bottom *is* above the tab bar. Nothing is
+     measured.
+   - **iOS 18–25** — content runs behind the translucent bar, so in-flow alone
+     would put the player under glass. But UIKit gives a tab bar controller's
+     child the bar inside its *safe-area* inset, and `expo-router` mounts a
+     `SafeAreaProvider` per tab screen, so `insets.bottom` is the number needed.
+     The limitation is dodged, not fought.
+   - **iOS 26+** — the OS owns the slot, so use it. `MINI_PLAYER_IS_NATIVE` is
+     true, the in-flow mount renders nothing, and `(tabs)/_layout.tsx` passes
+     the same component to `NativeTabs.BottomAccessory`. Hand-rolling it there
+     would mean reimplementing liquid glass and losing `minimizeBehavior`.
+
+   Two consequences worth keeping:
+
+   - **The in-flow mount is `ScreenRoot`, not five tabs.** Every tab screen
+     already goes through one component (consequence 5), so the mini-player cost
+     one `<MiniPlayerSlot />` and an opt-out prop for the screen that will *be*
+     the player.
+   - **`BottomAccessory` renders two copies** of its content — `regular` and
+     `inline`, via `NativeTabs.BottomAccessory.usePlacement()` — and state is not
+     shared between them. `MiniPlayer` therefore keeps none: the coarse state
+     comes from the engine above the tabs, the playhead is a separate external
+     store it does not read, and the surah name is a synchronous corpus read.
+     M3 had already put playback above the tabs for an unrelated reason, so this
+     constraint cost nothing.
 
 3. **Tab icons ship as raster assets, and §5.3 now says so.** A native tab bar
    takes SF Symbols, Material symbols, or images — it cannot host a Skia canvas.
@@ -137,9 +164,12 @@ These are obligations, not notes. Each one is a thing that breaks if ignored.
 
 ## Still open
 
-- **The mini-player fallback** for Android and iOS < 26 (consequence 2). The
-  decision here is only that native tabs are worth this cost.
+- ~~The mini-player fallback for Android and iOS < 26.~~ Settled 2026-12-01 —
+  see consequence 2. Not yet run on hardware — the first thing to check is
+  listed under "Not yet verified on a device" below.
 - ~~The icon set.~~ Settled while building the shell — see consequence 3.
+
+Nothing on this list. The open items that remain are device-verification, below.
 
 ## How it is built
 
@@ -194,5 +224,13 @@ the ones the API is least explicit about:
   claims only the top edge. If the top is padded twice, that assumption is
   wrong, not the component.
 - Whether Android tints the two raster icons (consequence 3).
+- **The mini-player's three geometries** (consequence 2). On Android: that the
+  bar lands flush on top of the tab bar, with no gap and nothing clipped, and
+  that the last row of a list stays reachable above it. On iOS 18–25: that
+  `insets.bottom` inside a tab screen really is the tab bar, so the bar is not
+  under the glass — and that the extra scroll space the automatic content inset
+  then adds below a list is small enough to live with. On iOS 26+: that the
+  accessory appears and disappears with the queue rather than reserving an empty
+  slot, and that the `inline` placement is reached at all.
 - Whether the label font override reads correctly at each platform's own tab
   label size — only the family is set, deliberately, so the size stays native.

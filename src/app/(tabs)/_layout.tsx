@@ -1,5 +1,7 @@
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 
+import { usePlayback } from '@/audio/player';
+import { MINI_PLAYER_IS_NATIVE, MiniPlayer } from '@/components/audio/mini-player';
 import { withAlpha } from '@/theme/color-utils';
 import { useColors } from '@/theme/theme-provider';
 import { fontFamily } from '@/theme/typography';
@@ -26,6 +28,10 @@ import { fontFamily } from '@/theme/typography';
  * **There is no room to grow.** Android's tab bar caps at five items, which is
  * exactly what this is, so a sixth destination cannot be a tab — see §6.1 on
  * why nothing needs to be.
+ *
+ * **The mini-player's iOS 26 mount is here**, and only there. Everywhere else
+ * it rides in `ScreenRoot`; `src/components/audio/mini-player.tsx` is the whole
+ * argument.
  */
 
 const PRAYER_ICON = {
@@ -38,8 +44,27 @@ const DHIKR_ICON = {
   selected: require('@/assets/images/tabs/dhikr-filled.png'),
 };
 
+/**
+ * iOS 26's accessory, which renders two copies of its child — one per
+ * placement — with no state shared between them. `MiniPlayer` keeps no state
+ * for exactly that reason, so the placement is the only thing to pass down.
+ */
+function AccessoryMiniPlayer() {
+  const placement = NativeTabs.BottomAccessory.usePlacement();
+  return <MiniPlayer placement={placement} />;
+}
+
 export default function TabsLayout() {
   const colors = useColors();
+  /*
+    Whether the accessory exists at all, rather than whether it draws anything:
+    an empty accessory still reserves its slot above the tab bar, so the slot
+    has to come and go with the queue. This is the one place the tab navigator
+    subscribes to playback, and it costs a re-render per ayah — the playhead is
+    a separate store (`usePlayheadMs`) and does not reach here.
+  */
+  const playback = usePlayback();
+  const accessory = MINI_PLAYER_IS_NATIVE && playback?.current != null;
 
   return (
     <NativeTabs
@@ -53,6 +78,12 @@ export default function TabsLayout() {
       // iOS 18 and earlier let the bar go transparent at a scroll edge, which
       // shows content through it on any screen short enough not to scroll.
       disableTransparentOnScrollEdge>
+      {accessory ? (
+        <NativeTabs.BottomAccessory>
+          <AccessoryMiniPlayer />
+        </NativeTabs.BottomAccessory>
+      ) : null}
+
       <NativeTabs.Trigger name="(home)">
         <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
