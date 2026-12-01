@@ -25,7 +25,7 @@ import { foldArabic, foldLatin, stripMarkup } from '../../src/quran/fold.ts';
 
 const OUTPUT = process.env.QUL_OUTPUT ?? 'assets/db/quran.db';
 /** Bump when the schema changes so the app knows to re-copy the asset. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const argv = new Set(process.argv.slice(2));
 const allowPartial = argv.has('--allow-partial');
@@ -250,15 +250,22 @@ out.exec(`
   -- does not fit, ayah_recitations.url carries the exception. Nothing is
   -- hard-coded — the template is derived from the data, which is what makes it
   -- safe.
+  --
+  -- A reciter can carry two recordings: ayah-by-ayah, which the reader plays,
+  -- and surah-by-surah ("gapless"), which Listen plays. The *_template and
+  -- qul_* columns come in pairs for that reason, and either half may be NULL --
+  -- what a reciter carries is what the build found.
   CREATE TABLE recitations (
-    id           INTEGER PRIMARY KEY,
-    key          TEXT NOT NULL UNIQUE,   -- persisted in preferences, never an id
-    name         TEXT NOT NULL,
-    name_arabic  TEXT NOT NULL,
-    style        TEXT NOT NULL,          -- 'murattal' | 'mujawwad'
-    url_template TEXT,
-    qul_url      TEXT NOT NULL,
-    is_default   INTEGER NOT NULL DEFAULT 0
+    id                 INTEGER PRIMARY KEY,
+    key                TEXT NOT NULL UNIQUE, -- persisted in preferences, never an id
+    name               TEXT NOT NULL,
+    name_arabic        TEXT NOT NULL,
+    style              TEXT NOT NULL,        -- 'murattal' | 'mujawwad'
+    url_template       TEXT,                 -- ayah-by-ayah
+    surah_url_template TEXT,                 -- surah-by-surah
+    qul_url            TEXT,                 -- the ayah-by-ayah resource page
+    qul_surah_url      TEXT,                 -- the surah-by-surah resource page
+    is_default         INTEGER NOT NULL DEFAULT 0
   );
 
   -- segments is a packed blob, 10 bytes per segment, little-endian:
@@ -276,6 +283,39 @@ out.exec(`
     verse_id      INTEGER NOT NULL,
     url           TEXT,       -- NULL when url_template derives it
     duration      INTEGER,    -- seconds, as QUL ships it
+    segments      BLOB,
+    PRIMARY KEY (recitation_id, verse_id)
+  ) WITHOUT ROWID;
+
+  -- The surah-by-surah recording: one audio file per surah (spec §6.9).
+  --
+  -- This is a *different recording*, not the ayah files concatenated. Measured
+  -- across Sudais's 6,236 ayahs, none has the same word timings in both after
+  -- offsetting by the ayah's own start, and 593 disagree on how many segments
+  -- the ayah even has. So nothing here is derived from ayah_recitations, and
+  -- the two must never be mixed within one playback session.
+  CREATE TABLE surah_recitations (
+    recitation_id INTEGER NOT NULL,
+    surah         INTEGER NOT NULL,
+    url           TEXT,       -- NULL when surah_url_template derives it
+    duration      INTEGER,    -- seconds, as QUL ships it
+    PRIMARY KEY (recitation_id, surah)
+  ) WITHOUT ROWID;
+
+  -- Where each ayah sits inside its surah file, and its word timings there.
+  --
+  -- start_ms/end_ms are absolute into the surah file, which is what makes an
+  -- ayah-aware scrubber and "repeat this ayah" possible without cutting the
+  -- audio: seeking to an ayah is a seek, not a different file. The longest is
+  -- Al-Baqarah at 5,952,145 ms, so u32 holds these with room to spare.
+  --
+  -- segments is the same 10-byte pack as ayah_recitations, and absolute on the
+  -- same clock. About 0.8 MB per reciter: 0.76 MB of segments, 0.05 MB here.
+  CREATE TABLE surah_ayah_timings (
+    recitation_id INTEGER NOT NULL,
+    verse_id      INTEGER NOT NULL,
+    start_ms      INTEGER NOT NULL,
+    end_ms        INTEGER NOT NULL,
     segments      BLOB,
     PRIMARY KEY (recitation_id, verse_id)
   ) WITHOUT ROWID;
@@ -714,11 +754,20 @@ const loadedLayouts: string[] = [];
 {
   const insertRecitation = out.prepare(
     `INSERT INTO recitations
-       (id, key, name, name_arabic, style, url_template, qul_url, is_default)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+       (id, key, name, name_arabic, style, url_template, surah_url_template,
+        qul_url, qul_surah_url, is_default)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertAyah = out.prepare(
     `INSERT INTO ayah_recitations (recitation_id, verse_id, url, duration, segments)
+     VALUES (?, ?, ?, ?, ?)`
+  );
+  const insertSurah = out.prepare(
+    `INSERT INTO surah_recitations (recitation_id, surah, url, duration)
+     VALUES (?, ?, ?, ?)`
+  );
+  const insertTiming = out.prepare(
+    `INSERT INTO surah_ayah_timings (recitation_id, verse_id, start_ms, end_ms, segments)
      VALUES (?, ?, ?, ?, ?)`
   );
 
@@ -735,8 +784,28 @@ const loadedLayouts: string[] = [];
    */
   const AUDIO_KEY = /(\d{3})(\d{3})\.[a-z0-9]+(?:\?|$)/i;
 
-  /** 10 bytes per segment: u16 position, u32 start ms, u32 end ms. */
-  function packSegments(raw: unknown): Uint8Array {
+  /**
+   * 10 bytes per segment: u16 position, u32 start ms, u32 end ms.
+   *
+   * **QUL's two recitation exports ship different tuples**, so the caller says
+   * which rather than the function guessing by length:
+   *
+   * - `ordinalFirst` — the ayah-by-ayah export's `[ordinal, position, start,
+   *   end]`. The leading column is the segment's own ordinal, not a word: it
+   *   has gaps in 13 ayahs, which is proof enough.
+   * - `positionFirst` — the surah-by-surah export's `[position, start, end]`.
+   *   There is no ordinal, and the leading column really is the word: across
+   *   all 6,236 of Sudais's ayahs it never exceeds the ayah's word count. It is
+   *   non-monotonic in 668 of them, which is QUL's noise and harmless — a
+   *   playhead lookup asks which segment covers it, not which is next.
+   *
+   * Positions are QUL's 1-based `words.position`, aligned across all four
+   * scripts. Times are whatever clock the export uses: into the ayah file for
+   * one, into the surah file for the other.
+   */
+  type SegmentLayout = 'ordinalFirst' | 'positionFirst';
+
+  function packSegments(raw: unknown, layout: SegmentLayout): Uint8Array {
     let parsed: unknown;
     try {
       parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -745,63 +814,229 @@ const loadedLayouts: string[] = [];
     }
     if (!Array.isArray(parsed)) return new Uint8Array(0);
 
-    // QUL ships [ordinal, wordPosition, startMs, endMs] and the numbers are
-    // strings. The first column is the segment's own ordinal, not a word — it
-    // has gaps in 13 ayahs, which is proof enough that it is not a position.
+    const at = layout === 'ordinalFirst' ? 1 : 0;
+    const width = at + 3;
+
+    // The numbers arrive as strings in some packages and as numbers in others.
     const rows = parsed
-      .filter((entry): entry is unknown[] => Array.isArray(entry) && entry.length >= 4)
+      .filter((entry): entry is unknown[] => Array.isArray(entry) && entry.length >= width)
       .map((entry) => entry.map(Number))
-      .filter(
-        (entry) =>
-          Number.isFinite(entry[1]) && Number.isFinite(entry[2]) && Number.isFinite(entry[3])
+      .filter((entry) =>
+        [at, at + 1, at + 2].every((i) => Number.isFinite(entry[i]) && entry[i] >= 0)
       );
 
     const buffer = new Uint8Array(rows.length * 10);
     const view = new DataView(buffer.buffer);
     rows.forEach((entry, i) => {
-      view.setUint16(i * 10, entry[1], true);
-      view.setUint32(i * 10 + 2, entry[2], true);
-      view.setUint32(i * 10 + 6, entry[3], true);
+      view.setUint16(i * 10, entry[at], true);
+      view.setUint32(i * 10 + 2, entry[at + 1], true);
+      view.setUint32(i * 10 + 6, entry[at + 2], true);
     });
     return buffer;
   }
 
-  let recitationId = 0;
-  const loaded: string[] = [];
+  type GaplessSurah = {
+    surah: number;
+    /** The three-digit key as the reciter files it, e.g. `002`. */
+    key: string;
+    url: string;
+    duration: number | null;
+  };
+  type GaplessTiming = {
+    verseKey: string;
+    startMs: number;
+    endMs: number;
+    segments: Uint8Array;
+  };
 
-  for (const spec of SOURCES.filter((s) => s.kind === 'recitation')) {
-    const db = openSource(resolutions, spec.key);
-    if (!db) continue;
-    const meta = RECITERS.find((r) => `recitation.${r.key}` === spec.key);
-    if (!meta) throw new Error(`no RECITERS entry for ${spec.key}`);
+  /**
+   * Read QUL's surah-by-surah export.
+   *
+   * Three things about this export are not what the ayah-by-ayah one does, and
+   * each would be a silent wrong answer rather than a crash:
+   *
+   * 1. **Every row appears twice.** Sudais's ships 230 `surah_list` rows and
+   *    12,472 `segments` rows — each surah under two CDN paths
+   *    (`.../abdurrahmaan_as_sudais/...` and `.../abdulrahmanAlSudais/...`)
+   *    with byte-identical timings. The duplicates are dropped and counted; if
+   *    two rows for one ayah ever *disagree*, that is a build failure rather
+   *    than a coin toss.
+   * 2. **`surah_list` carries NULL-surah rows** — Sudais's has a `000.mp3`
+   *    1,396 seconds long. Not a surah, so not ours.
+   * 3. **`ayah_number` is per surah here**, unlike the ayah-by-ayah export
+   *    where it runs 1..6236 globally. Reading it the other way round would
+   *    misalign everything after Al-Fatiha, so the opposite assumption is
+   *    asserted rather than trusted.
+   */
+  function readGapless(
+    db: DatabaseSync,
+    key: string
+  ): {
+    template: string | null;
+    surahs: GaplessSurah[];
+    timings: GaplessTiming[];
+    duplicatesDropped: number;
+  } {
+    let duplicatesDropped = 0;
 
-    // One row per ayah of the corpus being built — 6,236 against real QUL
-    // sources, fewer against the fixtures. Comparing to the spine rather than
-    // to a literal is what makes the same check meaningful in both.
-    const rows = readAll(db, firstTable(db, /^verses$/i));
-    if (rows.length !== verseIdByKey.size) {
+    // ---- the surah files --------------------------------------------------
+
+    const surahRows = readAll(db, firstTable(db, /^surah_list$/i));
+    if (surahRows.length === 0) throw new Error(`${key}: surah_list is empty`);
+    const sPick = picker(surahRows[0]);
+    const sSurah = sPick([/^surah_number$/i, /^surah$/i], 'surah_number');
+    const sUrl = sPick([/audio_url/i, /^url$/i], 'audio_url');
+    const sDuration = sPick([/^duration$/i], 'duration');
+
+    const bySurah = new Map<number, GaplessSurah>();
+    for (const row of surahRows) {
+      const surah = Number(row[sSurah]);
+      const url = String(row[sUrl] ?? '');
+      if (!Number.isFinite(surah) || surah < 1 || !url) continue; // the NULL rows
+      if (bySurah.has(surah)) {
+        duplicatesDropped += 1;
+        continue;
+      }
+      const keyed = url.match(AUDIO_KEY_SURAH);
+      const duration = Number(row[sDuration]);
+      bySurah.set(surah, {
+        surah,
+        key: keyed ? keyed[1] : String(surah).padStart(3, '0'),
+        url,
+        duration: Number.isFinite(duration) ? duration : null,
+      });
+    }
+
+    const surahs = [...bySurah.values()].sort((a, b) => a.surah - b.surah);
+    // Derived from the first file and proved against every other one, exactly
+    // as the ayah template is. A surah that does not fit keeps its own URL.
+    const firstUrl = surahs[0]?.url ?? '';
+    const firstMatch = firstUrl.match(AUDIO_KEY_SURAH);
+    const template = firstMatch ? firstUrl.replace(firstMatch[1], '{surah}') : null;
+
+    // ---- where each ayah sits inside them ---------------------------------
+
+    const segRows = readAll(db, firstTable(db, /^segments$/i));
+    if (segRows.length === 0) throw new Error(`${key}: segments is empty`);
+    const tPick = picker(segRows[0]);
+    const tSurah = tPick([/^surah_number$/i, /^surah$/i], 'surah_number');
+    const tAyah = tPick([/^ayah_number$/i, /^ayah$/i], 'ayah_number');
+    const tFrom = tPick([/^timestamp_from$/i, /^from$/i], 'timestamp_from');
+    const tTo = tPick([/^timestamp_to$/i, /^to$/i], 'timestamp_to');
+    const tSegments = tPick([/^segments$/i], 'segments');
+
+    const seen = new Map<string, { from: number; to: number; raw: string }>();
+    const timings: GaplessTiming[] = [];
+    const lowestAyah = new Map<number, number>();
+
+    for (const row of segRows) {
+      const surah = Number(row[tSurah]);
+      const ayah = Number(row[tAyah]);
+      if (!Number.isFinite(surah) || !Number.isFinite(ayah)) continue;
+      const verseKey = `${surah}:${ayah}`;
+      const from = Number(row[tFrom]);
+      const to = Number(row[tTo]);
+      const raw = String(row[tSegments] ?? '');
+
+      const previous = seen.get(verseKey);
+      if (previous) {
+        if (previous.from !== from || previous.to !== to || previous.raw !== raw) {
+          throw new Error(
+            `${key}: ${verseKey} appears twice with different timings. ` +
+              'The export carries more than one recording and the build cannot pick.'
+          );
+        }
+        duplicatesDropped += 1;
+        continue;
+      }
+      seen.set(verseKey, { from, to, raw });
+
+      lowestAyah.set(surah, Math.min(lowestAyah.get(surah) ?? ayah, ayah));
+      if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) {
+        throw new Error(`${key}: ${verseKey} has timestamps ${from}..${to}`);
+      }
+      timings.push({
+        verseKey,
+        startMs: from,
+        endMs: to,
+        segments: packSegments(raw, 'positionFirst'),
+      });
+    }
+
+    // Point 3. Every surah must start at ayah 1; a global counter would make
+    // surah 2 start at 8, and the misalignment would otherwise be invisible.
+    for (const [surah, lowest] of lowestAyah) {
+      if (lowest !== 1) {
+        throw new Error(
+          `${key}: surah ${surah} starts at ayah ${lowest}. ` +
+            'This export numbers ayahs globally, which the surah-by-surah reader does not expect.'
+        );
+      }
+    }
+
+    if (timings.length !== verseIdByKey.size) {
       throw new Error(
-        `${spec.key}: has ${rows.length.toLocaleString()} rows against a corpus of ` +
+        `${key}: has ${timings.length.toLocaleString()} ayah timings against a corpus of ` +
           `${verseIdByKey.size.toLocaleString()} ayahs`
       );
     }
 
-    const pick = picker(rows[0]);
-    const surahCol = pick([/^surah_number$/i, /^surah$/i], 'surah_number');
-    const urlCol = pick([/audio_url/i, /^url$/i], 'audio_url');
-    const durationCol = pick([/^duration$/i], 'duration');
-    const segmentsCol = pick([/^segments$/i], 'segments');
+    return { template, surahs, timings, duplicatesDropped };
+  }
+
+  /** `.../002255.mp3` — the six-digit surah+ayah key of an ayah file. */
+  const AUDIO_KEY_AYAH = AUDIO_KEY;
+  /** `.../002.mp3` — the three-digit surah key of a surah file. */
+  const AUDIO_KEY_SURAH = /(\d{3})\.[a-z0-9]+(?:\?|$)/i;
+
+  let recitationId = 0;
+  const loaded: string[] = [];
+
+  // Iterating the reciters, not the sources, is what makes one reciter one row
+  // whichever of their two recordings this build happens to have — and keeps
+  // the ids in manifest order, which is the order the picker shows.
+  for (const meta of RECITERS) {
+    const ayahSpec = SOURCES.find((s) => s.key === `recitation.${meta.key}`);
+    const gaplessSpec = SOURCES.find((s) => s.key === `recitation.${meta.key}.gapless`);
+    const db = ayahSpec ? openSource(resolutions, ayahSpec.key) : null;
+    const gaplessDb = gaplessSpec ? openSource(resolutions, gaplessSpec.key) : null;
+    if (!db && !gaplessDb) continue;
+
+    // ---- the ayah-by-ayah recording (§6.4) ---------------------------------
+
+    // One row per ayah of the corpus being built — 6,236 against real QUL
+    // sources, fewer against the fixtures. Comparing to the spine rather than
+    // to a literal is what makes the same check meaningful in both.
+    const rows = db ? readAll(db, firstTable(db, /^verses$/i)) : [];
+    if (db && rows.length !== verseIdByKey.size) {
+      throw new Error(
+        `${ayahSpec!.key}: has ${rows.length.toLocaleString()} rows against a corpus of ` +
+          `${verseIdByKey.size.toLocaleString()} ayahs`
+      );
+    }
+
+    const pick = db ? picker(rows[0]) : null;
+    const surahCol = pick ? pick([/^surah_number$/i, /^surah$/i], 'surah_number') : '';
+    const urlCol = pick ? pick([/audio_url/i, /^url$/i], 'audio_url') : '';
+    const durationCol = pick ? pick([/^duration$/i], 'duration') : '';
+    const segmentsCol = pick ? pick([/^segments$/i], 'segments') : '';
     // Optional: some packages carry a `2:255`-shaped key and some do not.
-    const keyCol = Object.keys(rows[0]).find((column) => /verse_key|ayah_key/i.test(column));
+    const keyCol = db
+      ? Object.keys(rows[0]).find((column) => /verse_key|ayah_key/i.test(column))
+      : undefined;
 
     // The template is derived from the first row and then *proved* against
     // every other one. A URL that does not fit keeps its own copy.
-    const firstKey = String(rows[0][urlCol]).match(AUDIO_KEY);
+    const firstKey = db ? String(rows[0][urlCol]).match(AUDIO_KEY_AYAH) : null;
     const template = firstKey
       ? String(rows[0][urlCol]).replace(firstKey[1] + firstKey[2], '{key}')
       : null;
     const fits = (url: string, key: string) =>
       template !== null && template.replace('{key}', key) === url;
+
+    // ---- the surah-by-surah recording (§6.9) -------------------------------
+
+    const gapless = gaplessDb ? readGapless(gaplessDb, gaplessSpec!.key) : null;
 
     recitationId += 1;
     const id = recitationId;
@@ -815,7 +1050,9 @@ const loadedLayouts: string[] = [];
         meta.nameArabic,
         meta.style,
         template,
-        spec.url,
+        gapless?.template ?? null,
+        db ? (ayahSpec!.url ?? null) : null,
+        gaplessDb ? (gaplessSpec!.url ?? null) : null,
         meta.isDefault ? 1 : 0
       );
 
@@ -825,7 +1062,7 @@ const loadedLayouts: string[] = [];
 
       rows.forEach((row, i) => {
         const url = String(row[urlCol] ?? '');
-        const keyed = url.match(AUDIO_KEY);
+        const keyed = url.match(AUDIO_KEY_AYAH);
         const surah = Number(row[surahCol]);
         const ordinal = (seenInSurah.get(surah) ?? 0) + 1;
         seenInSurah.set(surah, ordinal);
@@ -844,17 +1081,20 @@ const loadedLayouts: string[] = [];
 
         const verseId = verseIdByKey.get(verseKey);
         if (verseId === undefined) {
-          throw new Error(`${spec.key}: row ${i + 1} names ${verseKey}, which is not an ayah`);
+          throw new Error(
+            `${ayahSpec!.key}: row ${i + 1} names ${verseKey}, which is not an ayah`
+          );
         }
         if (verseId !== i + 1) {
           throw new Error(
-            `${spec.key}: row ${i + 1} names ${verseKey}, which is verse ${verseId}. ` +
+            `${ayahSpec!.key}: row ${i + 1} names ${verseKey}, which is verse ${verseId}. ` +
               'The export is not in mushaf order, or an ayah is missing.'
           );
         }
         if (keyed && Number(keyed[1]) !== surah) {
           throw new Error(
-            `${spec.key}: row ${i + 1} has surah_number ${surah} against a URL for ${Number(keyed[1])}`
+            `${ayahSpec!.key}: row ${i + 1} has surah_number ${surah} ` +
+              `against a URL for ${Number(keyed[1])}`
           );
         }
 
@@ -867,15 +1107,46 @@ const loadedLayouts: string[] = [];
           verseId,
           derivable ? null : url,
           Number.isFinite(duration) ? duration : null,
-          packSegments(row[segmentsCol])
+          packSegments(row[segmentsCol], 'ordinalFirst')
         );
       });
+
+      // The surah files and where every ayah sits inside them. Written in the
+      // same transaction as the reciter's row, so a reciter is never half here.
+      if (gapless) {
+        for (const surah of gapless.surahs) {
+          const derivable =
+            gapless.template !== null &&
+            gapless.template.replace('{surah}', surah.key) === surah.url;
+          if (!derivable) exceptions += 1;
+          insertSurah.run(id, surah.surah, derivable ? null : surah.url, surah.duration);
+        }
+        for (const timing of gapless.timings) {
+          const verseId = verseIdByKey.get(timing.verseKey);
+          if (verseId === undefined) {
+            throw new Error(
+              `${gaplessSpec!.key}: names ${timing.verseKey}, which is not an ayah`
+            );
+          }
+          insertTiming.run(id, verseId, timing.startMs, timing.endMs, timing.segments);
+        }
+      }
     });
 
-    counts[`recitation:${meta.key}`] = rows.length;
+    if (db) {
+      counts[`recitation:${meta.key}`] = rows.length;
+      db.close();
+    }
+    if (gapless) {
+      counts[`recitation:${meta.key} gapless surahs`] = gapless.surahs.length;
+      counts[`recitation:${meta.key} gapless ayahs`] = gapless.timings.length;
+      if (gapless.duplicatesDropped > 0) {
+        counts[`recitation:${meta.key} gapless duplicate rows dropped`] = gapless.duplicatesDropped;
+      }
+      gaplessDb!.close();
+    }
     if (exceptions > 0) counts[`recitation:${meta.key} off-template urls`] = exceptions;
     loaded.push(meta.key);
-    db.close();
   }
 
   // Exactly one default, and it has to be one that is actually here. The

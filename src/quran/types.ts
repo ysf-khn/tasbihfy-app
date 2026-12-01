@@ -232,7 +232,15 @@ export interface Recitation {
   nameArabic: string;
   /** Murattal is measured recitation; mujawwad is the ornamented style. */
   style: 'murattal' | 'mujawwad';
-  qulUrl: string;
+  qulUrl: string | null;
+  /**
+   * Whether this reciter carries the surah-by-surah recording Listen plays
+   * (§6.9), as well as or instead of the ayah-by-ayah one the reader plays.
+   * Not every reciter is published both ways, and the two are **separate
+   * recordings** rather than one audio cut two ways.
+   */
+  hasAyahAudio: boolean;
+  hasSurahAudio: boolean;
   isDefault: boolean;
 }
 
@@ -263,6 +271,46 @@ export interface RecitedAyah {
   /** Seconds, as QUL ships it. Null when the export did not carry one. */
   durationSeconds: number | null;
   words: RecitedWord[];
+}
+
+/**
+ * One surah of one reciter's **surah-by-surah** recording (§6.9).
+ *
+ * The whole surah is one audio file, so an ayah is a *window* into it rather
+ * than a file of its own: `ayahs` carries every ayah's start and end on the
+ * same clock, which is what lets Listen scrub by ayah, repeat one, and show
+ * the text panel without a gap between ayahs.
+ *
+ * These timings have nothing to do with `RecitedAyah`'s. It is a different
+ * take by the same reciter — measured across Sudais's 6,236 ayahs, not one of
+ * them lines up after offsetting. Never mix the two in one session.
+ */
+export interface SurahAudio {
+  surah: number;
+  /** Absolute URL. Resolved from the reciter's template at read time. */
+  url: string;
+  /** Seconds, as QUL ships it. Null when the export did not carry one. */
+  durationSeconds: number | null;
+  ayahs: SurahAudioAyah[];
+}
+
+/** One ayah's window inside a surah file, and its word timings in it. */
+export interface SurahAudioAyah {
+  verseId: number;
+  ayah: number;
+  /** Milliseconds into the *surah* file, not into the ayah. */
+  startMs: number;
+  endMs: number;
+  words: RecitedWord[];
+}
+
+/**
+ * One row of Listen's track list: a surah this reciter has gapless, and roughly
+ * how long it runs. Approximate by nature — see `getSurahTracks`.
+ */
+export interface SurahTrack {
+  surah: number;
+  durationSeconds: number | null;
 }
 
 /** A credit line for the in-app credits screen (spec §4.1). */

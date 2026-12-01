@@ -313,5 +313,88 @@ make(
   db.close();
 }
 
+// --- Surah recitation (ExportSurahRecitation) -------------------------------
+//
+// The surah-by-surah, "gapless", export Listen plays (spec §6.9). Three
+// properties of the real export are reproduced deliberately, because the
+// builder defends against all three and a tidy fixture would exercise none:
+//
+//  - every row appears **twice**, under two CDN paths with identical timings,
+//    which is what QUL's Sudais export actually ships;
+//  - `surah_list` carries a **NULL-surah row** (a `000.mp3` that is not a
+//    surah at all);
+//  - `ayah_number` is **per surah** here, the opposite of the ayah-by-ayah
+//    export above, and `segments` is `[wordPosition, startMs, endMs]` with no
+//    leading ordinal. Timings are absolute into the surah file.
+//
+// It is a *different reciter* from the ayah fixture on purpose: the two
+// together are a build where one reciter has only ayah audio and the other has
+// only surah audio, which is the case the schema allows and the real downloads
+// have never yet produced.
+{
+  const path = join(OUT_DIR, 'surah-recitation-sudais.db');
+  rmSync(path, { force: true });
+  const db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE surah_list (surah_number INTEGER, audio_url TEXT, duration INTEGER);
+    CREATE TABLE segments (surah_number INTEGER, ayah_number INTEGER, duration_sec INTEGER,
+      timestamp_from INTEGER, timestamp_to INTEGER, segments TEXT);
+  `);
+  const insertSurah = db.prepare(
+    'INSERT INTO surah_list (surah_number, audio_url, duration) VALUES (?, ?, ?)'
+  );
+  const insertSegment = db.prepare(
+    `INSERT INTO segments (surah_number, ayah_number, duration_sec, timestamp_from,
+       timestamp_to, segments) VALUES (?, ?, ?, ?, ?, ?)`
+  );
+
+  const WORD_MS = 900;
+  const GAP_MS = 250;
+  const HOSTS = ['as_sudais', 'abdulrahmanAlSudais'];
+
+  db.exec('BEGIN');
+
+  // The NULL-surah row, with and without a URL, exactly as QUL ships it.
+  insertSurah.run(null, null, 1396);
+  insertSurah.run(null, `https://audio.example.test/surah/${HOSTS[1]}/mp3/000.mp3`, 1396);
+
+  // Where each ayah sits inside its own surah's file.
+  const clock = new Map<number, number>();
+  for (const verse of verses) {
+    const from = clock.get(verse.surah) ?? 0;
+    const segments: number[][] = [];
+    for (let word = 1; word <= WORDS_PER_AYAH; word++) {
+      const start = from + (word - 1) * WORD_MS + 100;
+      segments.push([word, start, start + WORD_MS - 10]);
+    }
+    const to = from + WORDS_PER_AYAH * WORD_MS;
+    clock.set(verse.surah, to + GAP_MS);
+    for (const _host of HOSTS) {
+      insertSegment.run(
+        verse.surah,
+        verse.ayah, // per surah here — the opposite of the ayah export
+        Math.ceil((to - from) / 1000),
+        from,
+        to,
+        JSON.stringify(segments)
+      );
+    }
+  }
+
+  for (const [surah, end] of [...clock].sort((a, b) => a[0] - b[0])) {
+    const key = String(surah).padStart(3, '0');
+    for (const host of HOSTS) {
+      insertSurah.run(
+        surah,
+        `https://audio.example.test/surah/${host}/mp3/${key}.mp3`,
+        Math.ceil(end / 1000)
+      );
+    }
+  }
+
+  db.exec('COMMIT');
+  db.close();
+}
+
 console.log(`Wrote fixture sources to ${OUT_DIR}/`);
 console.log(`Build against them with:\n  QUL_SOURCES=${OUT_DIR} QUL_OUTPUT=.tmp/quran.db npm run data:build`);

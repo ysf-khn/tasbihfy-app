@@ -47,7 +47,7 @@ export const QURAN_DB_NAME = 'quran.db';
  * feature, it is a launch that throws before the first query. v3 adds the
  * `recitations` / `ayah_recitations` tables (§4.3).
  */
-export const QURAN_SCHEMA_VERSION = 3;
+export const QURAN_SCHEMA_VERSION = 4;
 
 /**
  * Stable across renders on purpose: `SQLiteProvider` re-opens the database

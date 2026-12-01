@@ -30,6 +30,12 @@ export type SourceKind =
   | 'mushaf_layout'
   /** table `verses` (surah_number, ayah_number, audio_url, duration, segments) */
   | 'recitation'
+  /**
+   * tables `surah_list` (surah_number, audio_url, duration) and `segments`
+   * (surah_number, ayah_number, duration_sec, timestamp_from, timestamp_to,
+   * segments) — QUL's surah-by-surah, "gapless", export.
+   */
+  | 'recitation_gapless'
   | 'meta_chapters'
   | 'meta_verses'
   | 'meta_juz'
@@ -68,13 +74,27 @@ export type Script = (typeof SCRIPTS)[number];
  * id. `qulId` is only here so the download row in `data/README.md` and the
  * credits screen can name the exact resource — nothing reads it at runtime.
  *
- * All of these are QUL's **ayah-by-ayah** recitations that carry segments.
  * Order is the order the reciter picker shows, and the first one present in a
  * build with no explicit default becomes the default.
+ *
+ * **A reciter has up to two recordings, and they are not one recording cut two
+ * ways.** `qulId` is QUL's ayah-by-ayah resource — one file per ayah, which is
+ * what the reader plays (§6.4). `gaplessQulId` is their surah-by-surah one —
+ * one file per surah, which is what Listen plays (§6.9). Measured against
+ * Sudais, not one of the 6,236 ayahs has the same word timings in both after
+ * offsetting by the ayah's start, and 593 of them do not even agree on how many
+ * segments the ayah has. They are separate takes, so both sets of timings are
+ * stored and neither is derived from the other.
+ *
+ * Either may be absent. A reciter QUL publishes only one way still gets a row;
+ * what they carry is what the build found.
  */
 type ReciterSpec = {
   key: string;
-  qulId: number;
+  /** QUL's ayah-by-ayah resource id, or absent if they have none. */
+  qulId?: number;
+  /** QUL's surah-by-surah ("gapless") resource id, or absent. */
+  gaplessQulId?: number;
   name: string;
   nameArabic: string;
   style: 'murattal' | 'mujawwad';
@@ -111,6 +131,10 @@ export const RECITERS: ReciterSpec[] = [
   {
     key: 'sudais',
     qulId: 102,
+    // QUL also lists Sudais ayah-by-ayah as /116 and surah-by-surah under
+    // several joint "Sudais and Shuraym" resources. 102 and 407 are the two
+    // solo Hafs/murattal ones with segments; the rest are different recordings.
+    gaplessQulId: 407,
     name: 'Abdur-Rahman As-Sudais',
     nameArabic: 'عبد الرحمن السديس',
     style: 'murattal',
@@ -190,14 +214,40 @@ export const RECITERS: ReciterSpec[] = [
   },
 ];
 
-const RECITATION_SOURCES: SourceSpec[] = RECITERS.map((reciter) => ({
-  key: `recitation.${reciter.key}`,
-  label: `${reciter.name} — Ayah by Ayah, with segments`,
-  url: `${QUL_BASE}/recitation/${reciter.qulId}`,
-  kind: 'recitation' as const,
-  match: reciter.match,
-  required: false,
-}));
+/**
+ * Both recordings of every reciter, as two source entries each.
+ *
+ * The *same* match patterns serve both, which is safe because the resolver
+ * filters on `kind` before it looks at the name: QUL's two Sudais files are
+ * `ayah-recitation-…` and `surah-recitation-…`, and both match `/sudais/i`, but
+ * only one of them has a `surah_list` table.
+ */
+const RECITATION_SOURCES: SourceSpec[] = RECITERS.flatMap((reciter) => [
+  ...(reciter.qulId
+    ? [
+        {
+          key: `recitation.${reciter.key}`,
+          label: `${reciter.name} — Ayah by Ayah, with segments`,
+          url: `${QUL_BASE}/recitation/${reciter.qulId}`,
+          kind: 'recitation' as const,
+          match: reciter.match,
+          required: false,
+        },
+      ]
+    : []),
+  ...(reciter.gaplessQulId
+    ? [
+        {
+          key: `recitation.${reciter.key}.gapless`,
+          label: `${reciter.name} — Surah by Surah, with segments`,
+          url: `${QUL_BASE}/recitation/${reciter.gaplessQulId}`,
+          kind: 'recitation_gapless' as const,
+          match: reciter.match,
+          required: false,
+        },
+      ]
+    : []),
+]);
 
 export const SOURCES: SourceSpec[] = [
   // ---- Quran text, ayah by ayah -------------------------------------------

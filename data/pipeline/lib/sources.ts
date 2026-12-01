@@ -29,6 +29,12 @@ function inferKind(tables: DiscoveredFile['tables']): SourceKind | null {
   // `pages` table is one row per *line* rather than per page (spec §6.11).
   if (has('pages') && has('info')) return 'mushaf_layout';
 
+  // The surah-by-surah recitation is the only export with a `surah_list`. It
+  // also has a `segments` table of its own, which is why this is tested before
+  // anything that looks at `verses` — and why the two recitation kinds never
+  // have to be told apart by file name.
+  if (has('surah_list') && has('segments')) return 'recitation_gapless';
+
   if (has('verses')) {
     // Three different exports use a `verses` table and only the columns tell
     // them apart: the ayah-metadata one carries `words_count`, the

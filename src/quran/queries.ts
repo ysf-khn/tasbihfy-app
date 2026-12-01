@@ -51,6 +51,8 @@ import {
   type Recitation,
   type RevelationPlace,
   type SajdahType,
+  type SurahAudio,
+  type SurahTrack,
   type TranslationSource,
   type Verse,
   type VerseContent,
@@ -690,7 +692,9 @@ type RecitationRow = {
   name_arabic: string;
   style: string;
   url_template: string | null;
-  qul_url: string;
+  surah_url_template: string | null;
+  qul_url: string | null;
+  qul_surah_url: string | null;
   is_default: number;
 };
 
@@ -703,7 +707,12 @@ export function getRecitations(db: SQLiteDatabase): Recitation[] {
       name: row.name,
       nameArabic: row.name_arabic,
       style: row.style === 'mujawwad' ? 'mujawwad' : 'murattal',
-      qulUrl: row.qul_url,
+      qulUrl: row.qul_url ?? row.qul_surah_url,
+      // Which recordings this build carries. Derived from the templates rather
+      // than from a count, so it costs nothing: a reciter with no template for
+      // a mode has no playable rows in it either.
+      hasAyahAudio: row.url_template !== null,
+      hasSurahAudio: row.surah_url_template !== null,
       isDefault: row.is_default === 1,
     }));
 }
@@ -719,9 +728,14 @@ export function getRecitation(db: SQLiteDatabase, key: string | undefined): Reci
   );
 }
 
-/** `1:1` -> `001001`, the key the audio CDNs name their files by. */
+/** `1:1` -> `001001`, the key the ayah-file CDNs name their files by. */
 function audioKey(surah: number, ayah: number): string {
   return `${String(surah).padStart(3, '0')}${String(ayah).padStart(3, '0')}`;
+}
+
+/** `2` -> `002`, the key the surah-file CDNs name their files by. */
+function surahKey(surah: number): string {
+  return String(surah).padStart(3, '0');
 }
 
 /**
@@ -798,7 +812,90 @@ export function getSurahRecitation(
   });
 }
 
+/**
+ * One surah of one reciter's **surah-by-surah** recording (spec §6.9).
+ *
+ * One file and one list of windows into it, which is the shape Listen needs:
+ * the player loads a single URL and seeks, instead of queuing 286 of them.
+ * Returns null when this reciter has no surah recording in this build — which
+ * is a real answer the caller has to handle, not an error, because a reciter
+ * can be published one way and not the other.
+ *
+ * Synchronous and one seek per table, like every other read here (§9).
+ */
+export function getSurahAudio(
+  db: SQLiteDatabase,
+  recitationId: number,
+  surah: number
+): SurahAudio | null {
+  const reciter = db.getFirstSync<{ surah_url_template: string | null }>(
+    'SELECT surah_url_template FROM recitations WHERE id = ?',
+    [recitationId]
+  );
+  if (!reciter) return null;
+
+  const file = db.getFirstSync<{ url: string | null; duration: number | null }>(
+    'SELECT url, duration FROM surah_recitations WHERE recitation_id = ? AND surah = ?',
+    [recitationId, surah]
+  );
+  if (!file) return null;
+
+  const url = file.url ?? reciter.surah_url_template?.replace('{surah}', surahKey(surah)) ?? null;
+  if (!url) return null;
+
+  const rows = db.getAllSync<{
+    verse_id: number;
+    ayah: number;
+    start_ms: number;
+    end_ms: number;
+    segments: Uint8Array | null;
+  }>(
+    `SELECT t.verse_id, v.ayah, t.start_ms, t.end_ms, t.segments
+       FROM surah_ayah_timings t
+       JOIN verses v ON v.id = t.verse_id
+      WHERE t.recitation_id = ? AND v.surah = ?
+      ORDER BY v.ayah`,
+    [recitationId, surah]
+  );
+
+  return {
+    surah,
+    url,
+    durationSeconds: file.duration,
+    ayahs: rows.map((row) => ({
+      verseId: row.verse_id,
+      ayah: row.ayah,
+      startMs: row.start_ms,
+      endMs: row.end_ms,
+      words: unpackSegments(row.segments),
+    })),
+  };
+}
+
+
 /** Per-resource credit for the credits screen the licences require (spec §4.1). */
+/**
+ * Every surah this reciter has a gapless recording of, for Listen's track list
+ * (spec §6.9).
+ *
+ * Returns the surah numbers and QUL's stated durations, not the windows — a
+ * track list needs 114 rows, and loading every ayah's timings to draw them
+ * would be 6,236 blobs for a screen that shows none of them. `getSurahAudio`
+ * is the per-surah read, made when one is played.
+ *
+ * The duration is QUL's and is **approximate**: 7 of Sudais's 114 surahs state
+ * a length shorter than their own last ayah's end. Fine for "about 18 min" in a
+ * list; not fine for a scrubber, which uses the player's own figure.
+ */
+export function getSurahTracks(db: SQLiteDatabase, recitationId: number): SurahTrack[] {
+  return db
+    .getAllSync<{ surah: number; duration: number | null }>(
+      'SELECT surah, duration FROM surah_recitations WHERE recitation_id = ? ORDER BY surah',
+      [recitationId]
+    )
+    .map((row) => ({ surah: row.surah, durationSeconds: row.duration }));
+}
+
 export function getAttributions(db: SQLiteDatabase): Attribution[] {
   return db.getAllSync<Attribution>('SELECT key, label, url FROM attributions ORDER BY key');
 }

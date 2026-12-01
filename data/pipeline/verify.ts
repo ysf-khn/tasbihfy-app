@@ -35,6 +35,23 @@ function check(label: string, actual: unknown, expected: unknown, detail?: strin
   if (!ok && detail) console.log(`       ${detail}`);
 }
 
+/**
+ * A check with a tolerance, for the places where QUL's own data is imperfect
+ * and the build copies it faithfully rather than inventing a better number.
+ *
+ * It still fails — just at the scale that means something is actually wrong
+ * (a mismatched file, the wrong recording) rather than at the scale that means
+ * a human typed a duration in by hand.
+ */
+function atMost(label: string, actual: number, limit: number, detail?: string) {
+  const ok = actual <= limit;
+  if (!ok) failures++;
+  console.log(
+    `  ${ok ? 'ok  ' : 'FAIL'} ${label.padEnd(34)} ${actual}${ok ? ` (<= ${limit})` : ` (expected <= ${limit})`}`
+  );
+  if (!ok && detail) console.log(`       ${detail}`);
+}
+
 // --- Structure --------------------------------------------------------------
 
 console.log('STRUCTURE');
@@ -181,9 +198,13 @@ const hasRecitationTables =
 
 const recitations = !hasRecitationTables
   ? []
-  : all<{ id: number; key: string; name: string; url_template: string | null }>(
-      'SELECT id, key, name, url_template FROM recitations ORDER BY id'
-    );
+  : all<{
+      id: number;
+      key: string;
+      name: string;
+      url_template: string | null;
+      surah_url_template: string | null;
+    }>('SELECT id, key, name, url_template, surah_url_template FROM recitations ORDER BY id');
 
 console.log('\nRECITATIONS');
 if (!hasRecitationTables) {
@@ -202,6 +223,17 @@ if (!hasRecitationTables) {
   // sources, fewer against the fixtures.
   const corpusAyahs = one<{ n: number }>('SELECT COUNT(*) n FROM verses').n;
   for (const recitation of recitations) {
+    check(
+      `${recitation.key} carries at least one recording`,
+      recitation.url_template !== null || recitation.surah_url_template !== null,
+      true,
+      'a reciter with neither an ayah nor a surah template cannot be played'
+    );
+
+    // ---- the ayah-by-ayah recording, which the reader plays ---------------
+    if (recitation.url_template === null) {
+      console.log(`  --   ${recitation.key} has no ayah-by-ayah recording in this build`);
+    } else {
     check(
       `${recitation.key} ayahs`,
       one<{ n: number }>('SELECT COUNT(*) n FROM ayah_recitations WHERE recitation_id = ?', recitation.id)
@@ -240,6 +272,102 @@ if (!hasRecitationTables) {
         recitation.id
       ).n,
       corpusAyahs
+    );
+    }
+
+    // ---- the surah-by-surah recording, which Listen plays (§6.9) ----------
+    //
+    // A different take by the same reciter, so these are checked on their own
+    // terms rather than against the ayah tables. Nothing here compares the two.
+    if (recitation.surah_url_template === null) {
+      console.log(`  --   ${recitation.key} has no surah-by-surah recording in this build`);
+      continue;
+    }
+
+    const surahCount = one<{ n: number }>('SELECT COUNT(*) n FROM chapters').n;
+    check(
+      `${recitation.key} surah files`,
+      one<{ n: number }>(
+        'SELECT COUNT(*) n FROM surah_recitations WHERE recitation_id = ?',
+        recitation.id
+      ).n,
+      surahCount
+    );
+    check(
+      `${recitation.key} surah ayah timings`,
+      one<{ n: number }>(
+        'SELECT COUNT(*) n FROM surah_ayah_timings WHERE recitation_id = ?',
+        recitation.id
+      ).n,
+      corpusAyahs
+    );
+    check(
+      `${recitation.key} surah malformed segment blobs`,
+      one<{ n: number }>(
+        'SELECT COUNT(*) n FROM surah_ayah_timings WHERE recitation_id = ? AND LENGTH(segments) % 10 <> 0',
+        recitation.id
+      ).n,
+      0
+    );
+    // A window that runs backwards is incoherent on any reading, so this one is
+    // absolute.
+    check(
+      `${recitation.key} surah windows running backwards`,
+      one<{ n: number }>(
+        'SELECT COUNT(*) n FROM surah_ayah_timings WHERE recitation_id = ? AND end_ms < start_ms',
+        recitation.id
+      ).n,
+      0
+    );
+    // Consecutive windows overlapping is not. QUL's Sudais export has 8 across
+    // 6,236 ayahs — seven of them by under three seconds, and 69:2 starting at
+    // zero, which is plainly a slip in their data. The text verbatim rule means
+    // the build copies it rather than smoothing it, so this is bounded instead
+    // of zeroed: `ayahAt` resolves an overlap to the earlier ayah, which is
+    // deterministic, and a scale beyond this would mean a real mismatch.
+    atMost(
+      `${recitation.key} surah windows overlapping`,
+      one<{ n: number }>(
+        `SELECT COUNT(*) n FROM (
+           SELECT t.start_ms,
+                  LAG(t.end_ms) OVER (PARTITION BY v.surah ORDER BY v.ayah) AS previous_end
+             FROM surah_ayah_timings t
+             JOIN verses v ON v.id = t.verse_id
+            WHERE t.recitation_id = ?
+         ) WHERE previous_end IS NOT NULL AND start_ms < previous_end`,
+        recitation.id
+      ).n,
+      Math.ceil(corpusAyahs * 0.005),
+      'more than half a percent means the timings and the audio are not the same recording'
+    );
+    // `surah_list.duration` is metadata QUL fills in separately, and where it
+    // disagrees with its own timings it is the one that is wrong: the timings
+    // are 118 monotonic windows and the duration is a single scalar. Sudais has
+    // 7 of 114 surahs stating a length shorter than their last ayah's end, by 9
+    // to 121 seconds -- Al-Mu'minun (23) is the worst, 1,114 s of timings in a
+    // file it calls 993 s, and is the one to listen to on a device.
+    //
+    // So the timings are the authority and the player reads the real length off
+    // the audio anyway. What this bounds is the *shape* of the disagreement: a
+    // handful of hand-typed scalars is QUL being QUL, but most of an export
+    // disagreeing would mean the timings and the audio are not the same
+    // recording, which is the failure worth catching.
+    atMost(
+      `${recitation.key} surahs whose duration undercuts their timings`,
+      one<{ n: number }>(
+        `SELECT COUNT(*) n FROM (
+           SELECT s.duration * 1000 AS file_ms, MAX(t.end_ms) AS last_end
+             FROM surah_ayah_timings t
+             JOIN verses v ON v.id = t.verse_id
+             JOIN surah_recitations s
+               ON s.recitation_id = t.recitation_id AND s.surah = v.surah
+            WHERE t.recitation_id = ? AND s.duration IS NOT NULL
+            GROUP BY v.surah
+         ) WHERE last_end > file_ms + 2000`,
+        recitation.id
+      ).n,
+      Math.ceil(surahCount * 0.15),
+      'most of this export disagrees with itself: the timings are not for this audio'
     );
   }
 }

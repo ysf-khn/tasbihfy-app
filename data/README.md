@@ -102,9 +102,8 @@ the URLs collapse to a template and the segments to a packed blob.
 
 Take the **"Ayah by Ayah"** download with segments, from
 https://qul.tarteel.ai/resources/recitation — filter by the *With segments*
-tag. A "Surah by Surah" export gives one file per surah with timings measured
-into it; that is M4's Listen shape (§6.9), not the reader's engine, which plays
-from an ayah, repeats one and autoplays to the next.
+tag. Both downloads are **sqlite**, not json; the pipeline reads sqlite and
+infers which resource a file is from its tables.
 
 | Reciter                     | Link                                            |
 | --------------------------- | ----------------------------------------------- |
@@ -128,6 +127,42 @@ coming from an API there is nowhere else for a URL to come from — so
 `data:verify` fails on an empty catalogue rather than skipping it. Add a
 reciter QUL has and this list does not by adding a `RECITERS` entry in
 `manifest.ts` with a `match` pattern for their file name.
+
+### The second recording: Surah by Surah (spec §6.9)
+
+A reciter can also be published **"Surah by Surah"** — one audio file per surah,
+with every ayah's start and end measured into it. That is what Listen plays, and
+it is a *second download per reciter*, listed in `manifest.ts` as
+`gaplessQulId`.
+
+| Reciter                | Ayah by Ayah                                    | Surah by Surah                                  |
+| ---------------------- | ----------------------------------------------- | ----------------------------------------------- |
+| Abdur-Rahman As-Sudais | https://qul.tarteel.ai/resources/recitation/102 | https://qul.tarteel.ai/resources/recitation/407 |
+
+**The two are different recordings, not one cut two ways.** This was measured,
+not assumed: across all 6,236 of Sudais's ayahs, offsetting the surah-by-surah
+word timings by the ayah's own start reproduces the ayah-by-ayah timings
+**zero** times, 593 ayahs do not even agree on how many segments they have, and
+the worst divergence is 98 seconds. So both sets ship — about **0.8 MB more per
+reciter** — and nothing is derived from the other. Mixing them inside one
+playback session would drift the highlight.
+
+Either half may be absent. A reciter published only one way still gets a row;
+`recitations.url_template` and `.surah_url_template` say which recordings a
+build actually carries.
+
+**Three things about the surah export that would be silent wrong answers:**
+
+- **Every row appears twice.** Sudais's ships 230 `surah_list` rows and 12,472
+  `segments` rows — each surah under two CDN paths, with identical timings. The
+  builder de-dupes and counts; two rows that *disagree* fail the build.
+- **`ayah_number` is per surah here** — the opposite of the ayah-by-ayah export
+  below. The builder asserts every surah starts at ayah 1 rather than trusting
+  it.
+- **`surah_list.duration` is unreliable.** 7 of Sudais's 114 surahs state a
+  length shorter than their own last ayah's end, Al-Mu'minun (23) by 121
+  seconds. The timings are the authority; `data:verify` bounds the disagreement
+  rather than demanding zero.
 
 **One gotcha, and it is silent.** QUL's ayah-recitation export numbers ayahs
 *globally*: `ayah_number` runs 1..6236 across the whole mushaf and does not
@@ -227,6 +262,7 @@ separate files, as in spec §4.3.
 | `verse_search`           | FTS5 index, `rowid` = `verses.id`                             |
 | `mushaf_layouts`, `mushaf_lines` | Each bundled page layout, one row per line (spec §6.11 stage 1) |
 | `recitations`, `ayah_recitations` | Each bundled reciter, and per ayah their audio URL and packed word timings (spec §4.3) |
+| `surah_recitations`, `surah_ayah_timings` | The surah-by-surah recording: one file per surah, and every ayah's window and word timings inside it (spec §6.9) |
 | `verse_pages`            | Which page each ayah starts on, per layout — derived at build time |
 | `attributions`           | Per-resource credit for the in-app credits screen (spec §4.1) |
 | `build_meta`             | Schema version, build time, which scripts and sources went in |

@@ -285,8 +285,14 @@ M3 built both. `src/audio/` is the engine; `src/packs/` is §4.3's download mana
   `data/pipeline/build.ts`.** They are separate TypeScript projects and nothing but a comment keeps
   them in step; a drift is not a degraded feature, it is a launch that throws before the first
   query.
-- **Ayah-level audio, not surah-level.** The reader plays *from* an ayah, repeats one, autoplays to
-  the next and highlights words inside one. M4's continuous listening can use chapter files.
+- **A reciter has two recordings, and they are different takes.** `ayah_recitations` is one file per
+  ayah (the reader: play from an ayah, repeat one, autoplay to the next); `surah_recitations` /
+  `surah_ayah_timings` is one file per surah with every ayah's window inside it (Listen, §6.9).
+  Offsetting one to get the other was measured against Sudais and reproduces **0** of 6,236 ayahs,
+  so **never mix the two in one session** — the highlight drifts by up to 98 seconds. Either half
+  may be absent: `url_template` and `surah_url_template` say which a build carries. The surah export
+  also duplicates every row, numbers ayahs *per surah* (the ayah export numbers them globally), and
+  ships durations that contradict its own timings; `data/README.md` has the detail.
 - **The player claims what it recites.** §4.4's `source` exists so the same ayah is not counted
   twice: playback records `listen`, and `useReadingRecorder` stands down while it plays.
 - **A pack is built out of many small units and is interrupted between them**, never mid-file. That
