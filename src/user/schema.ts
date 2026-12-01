@@ -24,7 +24,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { DEFAULT_GOALS } from './goals';
 import { newId } from './id';
-import { DHIKR_PRESETS } from './presets';
+import { COLLECTION_PRESETS, DHIKR_PRESETS } from './presets';
 import { DEFAULT_PRACTICES } from './types';
 
 /** File name in the app's SQLite directory. Never an asset — this one is created. */
@@ -45,10 +45,12 @@ export const USER_TABLES = {
   settings: 'settings_snapshot',
   readingPages: 'reading_pages',
   khatma: 'khatma',
+  collections: 'collections',
+  collectionItems: 'collection_items',
 } as const;
 
 /** Bumped by adding a migration below, never by editing one that has shipped. */
-export const USER_SCHEMA_VERSION = 2;
+export const USER_SCHEMA_VERSION = 3;
 
 const MIGRATION_1 = `
 -- §6.3. A dhikr the user counts. The shipped set is seeded below as ordinary
@@ -239,6 +241,69 @@ CREATE TABLE khatma (
 CREATE INDEX khatma_open ON khatma (completed_at, started_at DESC);
 `;
 
+/**
+ * §6.9's collections and playlists, which are one thing rather than two.
+ *
+ * The spec says the built-in collections "play as playlists", so they are not a
+ * separate concept with a separate table — they are seeded rows with a
+ * `preset_key`, exactly as the shipped dhikrs are. Everything that follows from
+ * that is deliberate:
+ *
+ * - **A plan can point at one.** §6.7's plans (M6) are "a thin frame over 6.9's
+ *   collections", and Friday's Al-Kahf is the same object whether it is read or
+ *   listened to. A stable `preset_key` is what a plan stores, because a uuid
+ *   differs per device and a name can be edited.
+ * - **An item is an ayah range, not a surah.** §6.9 asks for "any ayah ranges",
+ *   and a surah is simply a range that happens to start at ayah 1 — so Al-Kahf,
+ *   Juz 'Amma and "Ayatul Kursi + the last two of Al-Baqarah" are all the same
+ *   shape, and a user playlist needs no second kind of row.
+ * - **Ranges are verse keys, never verse ids.** §6.11's rule, and also a
+ *   practical one: this migration runs with no corpus connection open, so an
+ *   id-based range could not be seeded. The corpus resolves a key to an id when
+ *   the queue is built.
+ * - **`position` is sparse, with gaps.** Reordering by rewriting every row
+ *   would turn one drag into N rows all claiming a new `updated_at`, and §7.3
+ *   merges last-write-wins per row — so a reorder on one device would fight a
+ *   reorder on another across the whole playlist instead of in one place. A
+ *   move writes the single row that moved, at the midpoint of its neighbours.
+ */
+const MIGRATION_3 = `
+CREATE TABLE collections (
+  id         TEXT    PRIMARY KEY NOT NULL,
+  name       TEXT    NOT NULL,
+  -- Set for the shipped collections, NULL for anything the user made. UNIQUE
+  -- so a merge can never land two copies of the same shipped row.
+  preset_key TEXT    UNIQUE,
+  -- 'friday', 'night', or NULL. The occasion is why the set exists (6.9), and
+  -- it is what lets Home surface the right one on the right day without a
+  -- second table of rules.
+  occasion   TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER
+);
+CREATE INDEX collections_order ON collections (deleted_at, sort_order);
+
+CREATE TABLE collection_items (
+  id            TEXT    PRIMARY KEY NOT NULL,
+  collection_id TEXT    NOT NULL,
+  -- An inclusive ayah range, as verse keys. first and last may name different
+  -- surahs: Juz 'Amma is one range from 78:1 to 114:6.
+  first_surah   INTEGER NOT NULL,
+  first_ayah    INTEGER NOT NULL,
+  last_surah    INTEGER NOT NULL,
+  last_ayah     INTEGER NOT NULL,
+  -- Sparse. See the note above on why a reorder must write one row.
+  position      INTEGER NOT NULL,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  deleted_at    INTEGER
+);
+CREATE INDEX collection_items_order
+  ON collection_items (collection_id, deleted_at, position);
+`;
+
 /** Ordered by target version; index 0 takes the database from 0 to 1. */
 const MIGRATIONS: readonly ((db: SQLiteDatabase) => void)[] = [
   (db) => {
@@ -247,7 +312,52 @@ const MIGRATIONS: readonly ((db: SQLiteDatabase) => void)[] = [
     seedDefaultProfile(db);
   },
   (db) => db.execSync(MIGRATION_2),
+  (db) => {
+    db.execSync(MIGRATION_3);
+    seedPresetCollections(db);
+  },
 ];
+
+/**
+ * The shipped collections (§6.9), as ordinary rows.
+ *
+ * `ORDER_GAP` is the spacing the sparse `position` column starts at: a item
+ * dropped between two neighbours takes the midpoint, and only a collection
+ * reordered into the same gap about ten times needs the positions rewritten.
+ */
+export const ORDER_GAP = 1024;
+
+function seedPresetCollections(db: SQLiteDatabase): void {
+  const now = Date.now();
+  COLLECTION_PRESETS.forEach((preset, index) => {
+    const id = newId();
+    db.runSync(
+      `INSERT INTO collections
+         (id, name, preset_key, occasion, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, preset.name, preset.key, preset.occasion, index, now, now]
+    );
+    preset.ranges.forEach((range, position) => {
+      db.runSync(
+        `INSERT INTO collection_items
+           (id, collection_id, first_surah, first_ayah, last_surah, last_ayah,
+            position, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          newId(),
+          id,
+          range.firstSurah,
+          range.firstAyah,
+          range.lastSurah,
+          range.lastAyah,
+          (position + 1) * ORDER_GAP,
+          now,
+          now,
+        ]
+      );
+    });
+  });
+}
 
 function seedPresetDhikrs(db: SQLiteDatabase): void {
   const now = Date.now();

@@ -111,6 +111,7 @@ dhikrs.ts    §6.3's saved dhikrs and sittings
 profile.ts   §6.12's practice picker
 quran.ts     §6.4's bookmarks and last-read, the reading runs that go into the
              ledger, and §6.7's khatma
+collections.ts §6.9's collections and playlists, which are one table
 hooks.ts     the React surface
 ```
 
@@ -132,6 +133,18 @@ hooks.ts     the React surface
   removes its goal and leaves every past `practices_met` alone.
 - The day boundary is `05:00` local until M5 installs the real Fajr through `setDayBoundary`. Rows
   keep the `day_key` they were written with — that denormalisation is the point.
+- **Collections and playlists are one thing, and the juz are not in it.** §6.9's built-in sets
+  "play as playlists", so they are seeded rows with a `preset_key` — the dhikr-preset pattern — and
+  a plan (§6.7, M6) points at `collection.al-kahf` rather than a per-device uuid. An item is an
+  inclusive **ayah range stored as verse keys**, never verse ids: §6.11's rule, and the migration
+  runs with no corpus open so ids could not be seeded anyway. `getVerseRange` in `src/quran/` is
+  where the two representations meet. The thirty juz are deliberately **not** seeded — juz
+  boundaries already live in `quran.db` and a second copy could disagree with them.
+- **`collection_items.position` is sparse, and that is a sync decision.** Renumbering a list on
+  every drag writes N rows with fresh `updated_at`s, and §7.3 merges last-write-wins per row — so
+  two devices reordering different parts of one playlist would overwrite each other's whole list
+  instead of one item each. A move writes the single row that moved, at the midpoint; `respace` is
+  the rare path, not the usual one.
 - **Volume and coverage are different questions and live in different tables.** "How many ayahs
   today" is a sum and is `activity`; "which pages" and "how far through the mushaf" are *sets* and
   are `reading_pages` and `khatma`, because summing a set counts a page twice the second time it is

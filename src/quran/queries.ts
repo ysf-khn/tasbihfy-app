@@ -896,6 +896,43 @@ export function getSurahTracks(db: SQLiteDatabase, recitationId: number): SurahT
     .map((row) => ({ surah: row.surah, durationSeconds: row.duration }));
 }
 
+/**
+ * Every ayah in an inclusive range, as a playable queue (spec §6.9).
+ *
+ * This is where §4.4's collections meet the corpus. A collection item is stored
+ * as two verse *keys* — §6.11's rule, and the only form the user database can
+ * seed without a corpus connection — and the corpus orders by verse id, so the
+ * two ends are resolved here and the span between them read in one scan. A
+ * range may cross surahs: Juz 'Amma is 78:1 to 114:6, which is one range and
+ * 564 ayahs.
+ *
+ * Returns nothing when either end names an ayah that does not exist, rather
+ * than clamping. A range that has drifted out of the corpus is a bug to see,
+ * not a shorter playlist to wonder about.
+ */
+export function getVerseRange(
+  db: SQLiteDatabase,
+  first: { surah: number; ayah: number },
+  last: { surah: number; ayah: number }
+): { verseId: number; surah: number; ayah: number }[] {
+  const bound = (at: { surah: number; ayah: number }) =>
+    db.getFirstSync<{ id: number }>('SELECT id FROM verses WHERE surah = ? AND ayah = ?', [
+      at.surah,
+      at.ayah,
+    ])?.id ?? null;
+
+  const from = bound(first);
+  const to = bound(last);
+  if (from === null || to === null || to < from) return [];
+
+  return db
+    .getAllSync<{ id: number; surah: number; ayah: number }>(
+      'SELECT id, surah, ayah FROM verses WHERE id BETWEEN ? AND ? ORDER BY id',
+      [from, to]
+    )
+    .map((row) => ({ verseId: row.id, surah: row.surah, ayah: row.ayah }));
+}
+
 export function getAttributions(db: SQLiteDatabase): Attribution[] {
   return db.getAllSync<Attribution>('SELECT key, label, url FROM attributions ORDER BY key');
 }
