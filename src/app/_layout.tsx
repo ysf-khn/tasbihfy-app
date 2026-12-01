@@ -102,6 +102,16 @@ function AppShell() {
                   */}
                   <Stack screenOptions={{ headerShown: false }}>
                     <Stack.Screen name="(tabs)" />
+                    {/*
+                      The full player (§6.9) is a root route for the same reason
+                      the engine is a root provider: it is opened from the
+                      mini-player, which rides on every tab, so owning it from
+                      Listen would throw a reader out of the Quran tab to reach
+                      it. Modal because it is something you open and dismiss,
+                      not a place in the hierarchy — and because that is how it
+                      covers the tab bar.
+                    */}
+                    <Stack.Screen name="player" options={{ presentation: 'modal' }} />
                     <Stack.Screen
                       name="design-check"
                       options={{ headerShown: true, title: 'Design foundation' }}

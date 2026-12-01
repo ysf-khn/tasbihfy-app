@@ -155,14 +155,14 @@ export function MiniPlayer({
       {/*
         Tapping the body opens the player, which is what a mini-player does
         everywhere. This is not the thing `NAVIGATION.md` forbids: pressing
-        *play* in the reader must not navigate, and does not — `navigate`
-        switches tabs rather than pushing onto the current tab's stack, which
-        `push` would do.
+        *play* in the reader must not navigate, and does not. `/player` is a
+        root modal rather than a Listen screen precisely so this works the same
+        from every tab — tapping it mid-surah must not move you to Listen.
       */}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Open the player — ${chapter?.nameSimple ?? 'recitation'}, ayah ${current.ayah}`}
-        onPress={() => router.navigate('/listen')}
+        onPress={() => router.navigate('/player')}
         style={({ pressed }) => [styles.copy, pressed && { opacity: 0.6 }]}>
         <Text variant="bodyStrong" numberOfLines={1}>
           {chapter?.nameSimple ?? `Surah ${current.surah}`}
