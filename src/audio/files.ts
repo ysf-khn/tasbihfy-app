@@ -87,6 +87,40 @@ export function surahDownloadState(
   return { present, total: ayahCount, bytes, complete: present >= ayahCount };
 }
 
+/**
+ * Which surahs this reciter has complete on disk.
+ *
+ * One listing of the reciter's directory, then one per surah that is actually
+ * there — against `surahDownloadState` called 114 times, which is 114 listings
+ * of directories that mostly do not exist. That matters because Listen's track
+ * list draws all 114 rows and the tab mounts on every cold start (§6.1, §9).
+ *
+ * `ayahCounts` is the corpus's verses-per-surah, passed in rather than read
+ * here: `src/audio/` does not open the database.
+ */
+export function downloadedSurahs(
+  reciter: Reciter,
+  ayahCounts: ReadonlyMap<number, number>
+): Set<number> {
+  const complete = new Set<number>();
+  const root = reciterDirectory(reciter);
+  if (!root.exists) return complete;
+
+  for (const entry of root.list()) {
+    if (entry instanceof File) continue;
+    const surah = Number(entry.name);
+    const expected = ayahCounts.get(surah);
+    if (!expected) continue;
+
+    let present = 0;
+    for (const file of entry.list()) {
+      if (file instanceof File && file.extension === '.mp3') present += 1;
+    }
+    if (present >= expected) complete.add(surah);
+  }
+  return complete;
+}
+
 /** Deletes one reciter's copy of one surah — the storage screen's per-item delete. */
 export function deleteSurahAudio(reciter: Reciter, surah: number): void {
   const directory = new Directory(reciterDirectory(reciter), String(surah));
