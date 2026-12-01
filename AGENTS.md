@@ -28,6 +28,14 @@ Config plugins (widgets, notification sounds, audio, MMKV/Nitro) mean this runs 
 not Expo Go: `npm run prebuild`, then `npm run ios` / `npm run android`. `/ios` and `/android` are
 generated and gitignored.
 
+**Android builds only `arm64-v8a`**, set through `expo-build-properties`' `buildArchs` in `app.json`
+rather than by editing `android/gradle.properties`, which `prebuild --clean` regenerates. It is a
+build-time saving and nothing else: every phone worth testing on is arm64, and building four ABIs
+means compiling the native code four times. **This excludes the standard emulator**, whose system
+image is `x86_64`. To run on one, either add `"x86_64"` back to `buildArchs` and re-run
+`npm run prebuild`, or create the AVD from an arm64 system image. A single build can also be
+overridden without touching the config: `cd android && ./gradlew <task> -PreactNativeArchitectures=x86_64`.
+
 ## Web is a non-goal
 
 Spec §2. `react-native-web` and `react-dom` are deliberately not installed and there is no `web`
