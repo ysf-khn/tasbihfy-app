@@ -665,7 +665,8 @@ Two independent layers; both on by default where possible.
    - Done: the download manager of 4.3 — per-item progress, pause/resume, retry, Wi-Fi only, and a storage screen with per-pack delete — carrying tafsir packs the app builds on the device and audio per surah per reciter.
    - Done: the reader's remaining surfaces — verse actions on long-press, the tafsir viewer, bookmarks, the jump drawer with a page tab, go-to-ayah, verse search, ayah share cards, and the Text / Display / Audio settings drawer.
    - Done: layout stage 1 in the pipeline (`mushaf_layouts`, `mushaf_lines`, and a derived `verse_pages`) and page mode as the reader's second view.
-   - Remaining: the layout file itself. QUL's download needs a signed-in browser, so `data/sources/` has none and the shipped database carries the tables empty — see section 0's gaps.
+   - Done, after the fact: the Madani layout is bundled (9,046 lines, 604 pages, every ayah mapped), so page mode is live rather than switched off. The reciters' audio URLs and word timings are bundled too, at ~1.4 MB each, which removed the last third-party API from playback.
+   - Remaining: only one reciter and one layout have actually been downloaded, so the picker is a list of one and IndoPak readers get the Madani page numbers — see section 0's gaps.
 4. **M4 — Listen**: full media player (player screen, mini-player, queue, playlists, sleep timer, lock-screen/background, streaming + downloads, optional text panel), reciter artwork set.
    - Listening writes to the ledger too, against the same goals — a juz listened to is a juz.
 5. **M5 — Prayer**: adhan-lib calculation, notifications/adhan, qibla, tracker, monthly view.
