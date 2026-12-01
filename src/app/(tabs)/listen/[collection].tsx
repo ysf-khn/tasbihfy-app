@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { usePlayback } from '@/audio/player';
-import { collectionQueue, describeRange, wholeSurahOf } from '@/audio/playlists';
+import { describeRange, startCollection } from '@/audio/playlists';
 import { ScreenRoot } from '@/components/ui/screen';
 import { Text } from '@/components/ui/text';
 import { useQuranDb } from '@/quran/db';
@@ -28,9 +28,9 @@ import { useCollection } from '@/user/hooks';
  *
  * The decisions:
  *
- * - **Play asks `wholeSurahOf` first.** A collection that is exactly one whole
- *   surah plays gaplessly as a single file; anything else plays as an ayah
- *   queue. That choice already belongs to `src/audio/playlists.ts` and is not
+ * - **Play defers to `startCollection`.** A collection covering whole surahs
+ *   becomes a queue of surah files; anything partial becomes an ayah queue.
+ *   That choice already belongs to `src/audio/playlists.ts` and is not
  *   re-litigated here — this screen only honours it, so the Play button on
  *   Al-Mulk and the Al-Mulk row in the Listen list start the same recording.
  * - **A shipped collection is not renameable, and not deletable.** `presetKey`
@@ -101,15 +101,7 @@ function CollectionDetail({ collection }: { collection: Collection }) {
   );
 
   const play = useCallback(() => {
-    if (!playback) return;
-    const surah = wholeSurahOf(quranDb, collection);
-    if (surah !== null) {
-      playback.playSurah(surah);
-      return;
-    }
-    const queue = collectionQueue(quranDb, collection);
-    if (queue.length === 0) return;
-    playback.playFrom(queue[0], queue);
+    if (playback) startCollection(playback, quranDb, collection);
   }, [collection, playback, quranDb]);
 
   const moveUp = useCallback(

@@ -6,7 +6,7 @@ import { usePlayback } from '@/audio/player';
 import { useAudioSettings } from '@/audio/preferences';
 import { downloadedSurahs } from '@/audio/files';
 import { useReciters, type Reciter } from '@/audio/reciters';
-import { collectionQueue, wholeSurahOf } from '@/audio/playlists';
+import { startCollection } from '@/audio/playlists';
 import { AddToPlaylistSheet } from '@/components/audio/add-to-playlist';
 import { clock } from '@/components/audio/scrubber';
 import { StarBadge } from '@/components/geometry/star-badge';
@@ -71,17 +71,9 @@ export default function ListenScreen() {
   const [adding, setAdding] = useState<Chapter | null>(null);
 
   const playCollection = (collection: Collection) => {
-    if (!playback) return;
-    // A collection that *is* one whole surah plays as one file; anything else
-    // is an ayah queue, because mixed ranges cannot be surah files at all.
-    // `src/audio/playlists.ts` carries the argument.
-    const surah = wholeSurahOf(db, collection);
-    if (surah !== null) {
-      playback.playSurah(surah);
-      return;
-    }
-    const queue = collectionQueue(db, collection);
-    if (queue.length > 0) playback.playFrom(queue[0], queue);
+    // Whole surahs become a surah queue and anything partial an ayah queue —
+    // the argument, and the choice, belong to `src/audio/playlists.ts`.
+    if (playback) startCollection(playback, db, collection);
   };
 
   // Durations for the gapless recording, where there is one. Keyed by surah so

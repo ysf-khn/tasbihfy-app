@@ -16,11 +16,11 @@
  *   as surah files at all. "Ayatul Kursi and the last two of Al-Baqarah" is
  *   three ayahs out of the middle of a surah.
  *
- * **A known limit, recorded rather than hidden:** a multi-surah range such as
- * Juz 'Amma (78:1 to 114:6, 564 ayahs across 37 surahs) falls into the second
- * case and streams 564 small files. It would be better as 37 surah files played
- * in turn, but the engine plays one surah at a time — there is no surah-level
- * queue yet. That is engine work, not a change here.
+ * **Whole surahs, however many, are the first case.** A multi-surah range such
+ * as Juz 'Amma (78:1 to 114:6) is stored as one row and covers thirty-seven
+ * whole surahs, so it plays as thirty-seven surah files in turn rather than as
+ * 564 ayah files — `surahQueueOf` is where that is worked out, and the engine's
+ * queue is a list of surahs for exactly this reason.
  */
 
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -28,7 +28,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { getChapter, getVerseRange } from '@/quran/queries';
 import type { Collection } from '@/user/collections';
 
-import type { QueueItem } from './player';
+import type { PlaybackState, QueueItem } from './player';
 
 /**
  * Every ayah of a collection, in the order its items are arranged.
@@ -50,22 +50,55 @@ export function collectionQueue(quranDb: SQLiteDatabase, collection: Collection)
 }
 
 /**
- * The surah this collection *is*, when it is exactly one whole surah.
+ * The collection as a **queue of surahs**, or null when it is not one.
  *
- * Returns null for anything else — several items, a partial surah, or a range
- * that crosses a surah boundary. The caller uses it to choose gapless playback
- * over the ayah queue, so a false positive here would play the wrong thing;
- * both ends are checked against the corpus rather than assumed from ayah 1.
+ * An item qualifies when it starts at ayah 1 of its first surah and ends at the
+ * last ayah of its last surah — so it covers whole surahs and nothing partial.
+ * A multi-surah item expands: Juz 'Amma is stored as the single range 78:1 to
+ * 114:6 and comes back as the thirty-seven surahs 78…114, which is what closes
+ * the gap this module used to record. Streaming 564 ayah files to play it was a
+ * limitation of the engine's queue, not of the data; now that the queue holds
+ * surahs, the data was always right.
+ *
+ * Null for anything partial — "Ayatul Kursi and the last two of Al-Baqarah" is
+ * three ayahs out of the middle of a surah and can only be an ayah queue.
  */
-export function wholeSurahOf(quranDb: SQLiteDatabase, collection: Collection): number | null {
-  if (collection.items.length !== 1) return null;
-  const [item] = collection.items;
-  if (item.firstSurah !== item.lastSurah) return null;
-  if (item.firstAyah !== 1) return null;
+export function surahQueueOf(
+  quranDb: SQLiteDatabase,
+  collection: Collection
+): number[] | null {
+  const queue: number[] = [];
+  for (const item of collection.items) {
+    if (item.firstAyah !== 1) return null;
+    const last = getChapter(quranDb, item.lastSurah);
+    if (!last || last.versesCount !== item.lastAyah) return null;
+    if (item.lastSurah < item.firstSurah) return null;
+    for (let surah = item.firstSurah; surah <= item.lastSurah; surah += 1) queue.push(surah);
+  }
+  return queue.length > 0 ? queue : null;
+}
 
-  const chapter = getChapter(quranDb, item.firstSurah);
-  if (!chapter || chapter.versesCount !== item.lastAyah) return null;
-  return item.firstSurah;
+/**
+ * Plays a collection, in whichever mode its shape allows.
+ *
+ * Both of §6.9's collection surfaces — the shelf on the Listen index and the
+ * collection screen — press the same play button, so the choice lives here
+ * rather than twice. It takes the engine rather than returning a plan because
+ * the plan is two different calls, and a caller holding a tagged union would
+ * have to re-derive which one from it.
+ */
+export function startCollection(
+  playback: PlaybackState,
+  quranDb: SQLiteDatabase,
+  collection: Collection
+): void {
+  const surahs = surahQueueOf(quranDb, collection);
+  if (surahs) {
+    playback.playSurahs(surahs);
+    return;
+  }
+  const queue = collectionQueue(quranDb, collection);
+  if (queue.length > 0) playback.playFrom(queue[0], queue);
 }
 
 /** How many ayahs a collection covers, for a subtitle. One read per item. */

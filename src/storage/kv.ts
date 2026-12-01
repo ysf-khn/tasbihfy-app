@@ -50,6 +50,12 @@ export const KV_KEYS = {
   audioRepeat: 'audio.repeat',
   audioAutoScroll: 'audio.autoScroll',
   audioWordHighlight: 'audio.wordHighlight',
+  /**
+   * Whether the full player shows §6.9's text panel instead of the artwork.
+   * "State (text vs artwork) is remembered" is the spec's wording, and this is
+   * a preference about a surface rather than a record of anything.
+   */
+  audioTextPanel: 'audio.textPanel',
 
   /**
    * Download manager preferences — see `src/packs/` (spec §4.3). "Wi-Fi only"
