@@ -319,6 +319,31 @@ M3 built both. `src/audio/` is the engine; `src/packs/` is §4.3's download mana
   may be absent: `url_template` and `surah_url_template` say which a build carries. The surah export
   also duplicates every row, numbers ayahs *per surah* (the ayah export numbers them globally), and
   ships durations that contradict its own timings; `data/README.md` has the detail.
+- **The queue is a list of surahs, and the ayah queue never spans one.** §6.9 wants a queue sheet
+  of "upcoming surahs", and both modes can answer that only if the surah is the unit. So each
+  entry is started on its own — asking for its own gapless recording, falling back to ayah files on
+  its own — and `stepProgramme` is the single place playback crosses a surah. Mixed availability,
+  the three repeat scopes and the sleep timer's content boundaries all fall out of that. An
+  arbitrary ayah selection (the reader's range, a part-surah playlist) sets an **empty** surah
+  queue rather than a fake one; `queueSurahs.length === 0` is that state, not an error.
+- **Whole surahs are a surah queue however they are stored.** `surahQueueOf` expands one
+  `collection_items` row covering 78:1–114:6 into the thirty-seven surahs 78…114, so Juz 'Amma
+  plays as 37 surah files rather than 564 ayah files. `startCollection` is the one place that
+  choice is made; both collection surfaces call it.
+- **The sleep timer's two halves are different mechanisms.** 15/30/60 minutes is a `setTimeout`;
+  "end of surah" and "end of playlist" are boundaries only the advance paths can see. They are
+  checked **before** repeat — a timer the user armed outranks a loop they left on — and they
+  **pause** rather than stop, so the place is kept. No fade-out: lowering the volume on the Qur'an
+  mid-word is the thing the boundary options exist to avoid.
+- **Lock-screen registration is not cosmetic on Android.** `shouldPlayInBackground` alone buys
+  about three minutes before the OS kills the session; `setActiveForLockScreen` is what keeps it
+  alive. §6.9's "background playback" and its "lock-screen controls" are therefore one requirement,
+  not two. No `artworkUrl` is sent — the monogram is Skia, not a file.
+- **Position memory is cache, so it is MMKV** (`src/audio/positions.ts`), not a row — unlike
+  `last_read`, which is practice and belongs in the user DB. Only surah mode writes it; an offset
+  into a twelve-second ayah file is not worth a key. It is cut off at both ends (under 30 s there is
+  nothing to resume, within 20 s of the end the surah was finished) and an explicit `startAyah`
+  always beats it.
 - **The player claims what it recites.** §4.4's `source` exists so the same ayah is not counted
   twice: playback records `listen`, and `useReadingRecorder` stands down while it plays.
 - **A pack is built out of many small units and is interrupted between them**, never mid-file. That
