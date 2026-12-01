@@ -267,7 +267,20 @@ M3 built both. `src/audio/` is the engine; `src/packs/` is §4.3's download mana
   entry points to one queue. M4's Listen surface plugs into it rather than replacing it.
 - **The playhead is not React state.** Word highlight needs it ten times a second; state would
   re-render every ayah card at that rate. It goes through a small external store, and only the ayah
-  being recited subscribes (`usePlayheadMs`).
+  being recited subscribes (`usePlayheadMs`). `useSourceDurationMs` is a second such store, for a
+  scrubber — in the context it would re-render every consumer on a load.
+- **The playhead is on the current *source's* clock**, which is the invariant that keeps two modes
+  from becoming two engines: ayah mode measures into the ayah file and surah mode into the surah
+  file, and each mode's word timings are stored on that same clock. So a segment comparison is
+  valid in both without knowing which it is in. What does **not** port is treating the playhead as
+  a fraction of an ayah — in surah mode it reaches ninety minutes. Note the type system will not
+  catch a mix-up: both tables unpack to `RecitedWord`.
+- **One engine, two modes** (`PlaybackMode`). `playFrom` enters ayah mode, `playSurah` enters surah
+  mode, and each entry point clears the other's cached source so their timings can never meet. In
+  surah mode there is no queue: the current ayah is *derived* from the playhead every tick, so
+  "advance" is noticing the derived answer changed, repeat-one is a backward seek, and `next` is a
+  seek rather than a load. `playSurah` falls back to the ayah queue for a reciter with no surah
+  recording, which is most of them — `mode` reports what actually happened.
 - **The reciters and their timings are bundled, not fetched.** `quran.db` carries a
   `recitations` / `ayah_recitations` pair per reciter — every ayah's audio URL and its word
   timings — for about 1.4 MB each, so `recitation.ts` is a synchronous read and **the only network

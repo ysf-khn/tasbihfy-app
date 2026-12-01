@@ -39,6 +39,8 @@ export type WordSegment = RecitedWord;
 export interface AyahRecitation {
   /** `'2:255'`. */
   verseKey: string;
+  /** The corpus id, so a queue built from this needs no second lookup. */
+  verseId: number;
   ayah: number;
   /** Absolute URL of this ayah's audio. */
   url: string;
@@ -72,6 +74,7 @@ export function loadRecitation(
   for (const recited of getSurahRecitation(db, reciter.id, surah)) {
     ayahs.set(recited.ayah, {
       verseKey: `${recited.surah}:${recited.ayah}`,
+      verseId: recited.verseId,
       ayah: recited.ayah,
       url: recited.url,
       segments: recited.words,

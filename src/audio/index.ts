@@ -22,3 +22,4 @@ export * from './player';
 export * from './preferences';
 export * from './recitation';
 export * from './reciters';
+export * from './surah-recitation';

@@ -12,11 +12,13 @@
  * 300 MB+ (§4.2) — but where they are is now something the app knows offline,
  * which is what §1 rule 1 asks of everything else in the reader.
  *
- * **Ayah-level audio, not surah-level.** The reader plays from an ayah, repeats
- * an ayah, autoplays to the next and highlights words inside one — all of which
- * are ayah-shaped, and all of which a single surah-length file would have to
- * seek into. M4's Listen surface is the one that wants a continuous file
- * (§6.9), and it can have one; this is the reader's engine.
+ * **A reciter can carry two recordings**, and `hasAyahAudio` / `hasSurahAudio`
+ * say which this build has. Ayah-level is the reader's: play from an ayah,
+ * repeat one, autoplay to the next, highlight words inside one — all ayah
+ * shaped. Surah-level is Listen's (§6.9): one file, no seams, an ayah as a
+ * window seeked into rather than loaded. **They are different takes by the same
+ * reciter**, not one recording cut two ways, so their timings are never
+ * interchangeable — `player.tsx` keeps them apart by mode.
  *
  * **No CDN path is written down anywhere.** Each reciter's URL template is
  * derived from their own export at build time and proved against every row, so
