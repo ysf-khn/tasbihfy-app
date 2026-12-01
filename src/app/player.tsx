@@ -1,4 +1,5 @@
 import { Stack, useRouter } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import {
@@ -7,15 +8,30 @@ import {
   useSourceDurationMs,
   type PlaybackMode,
 } from '@/audio/player';
-import { PLAYBACK_SPEEDS, useAudioSettings, type RepeatMode } from '@/audio/preferences';
+import {
+  PLAYBACK_SPEEDS,
+  nextRepeat,
+  repeatLabel,
+  useAudioSettings,
+} from '@/audio/preferences';
 import { loadGaplessSurah } from '@/audio/surah-recitation';
+import { Chip } from '@/components/audio/chip';
+import { QueueSheet } from '@/components/audio/queue-sheet';
 import { Scrubber, clock } from '@/components/audio/scrubber';
+import { SleepTimerChip, SleepTimerSheet } from '@/components/audio/sleep-timer';
+import { TextPanel } from '@/components/audio/text-panel';
+import { VerseActions } from '@/components/quran/verse-actions';
 import { Lattice } from '@/components/geometry/lattice';
 import { StarBadge } from '@/components/geometry/star-badge';
 import { ScreenRoot } from '@/components/ui/screen';
 import { Text } from '@/components/ui/text';
 import { useQuranDb } from '@/quran/db';
+import { useReadingSettings } from '@/quran/preferences';
 import { getChapter } from '@/quran/queries';
+import type { VerseContent } from '@/quran/types';
+import { useUserDb } from '@/user/db';
+import { useBookmarkedVerses } from '@/user/hooks';
+import { toggleBookmark } from '@/user/quran';
 import { withAlpha } from '@/theme/color-utils';
 import { useColors } from '@/theme/theme-provider';
 import { MIN_TOUCH_TARGET, radii, spacing } from '@/theme/tokens';
@@ -46,11 +62,14 @@ import { fontFamily } from '@/theme/typography';
  *   two minutes on Al-Mu'minun. Fit for a track list; not for a bar someone
  *   drags.
  *
- * **Not here yet, and named rather than quietly missing:** the queue sheet, the
- * sleep timer, the text panel ("lyrics view"), and the reciter artwork set.
- * The artwork slot below draws the star-8 mark instead, which §6.9 calls the
- * baseline — "never block the feature on photos; the monogram set is the
- * baseline" — so this is the shipped fallback rather than a placeholder.
+ * The queue sheet, the sleep timer and the text panel are each their own
+ * component under `src/components/audio/`, and each carries its own argument;
+ * this screen owns only which of them is open.
+ *
+ * **The reciter artwork is the monogram**, not a missing photograph: §6.9 rules
+ * out shipping scraped portraits and says "never block the feature on photos;
+ * the monogram set is the baseline". The slot below draws the star-8 mark with
+ * the reciter's initial, which is that baseline rather than a placeholder.
  */
 export default function PlayerScreen() {
   const colors = useColors();
@@ -60,6 +79,15 @@ export default function PlayerScreen() {
   const settings = useAudioSettings();
   const playheadMs = usePlayheadMs();
   const durationMs = useSourceDurationMs();
+  /** Which of the player's sheets is open. */
+  const [sheet, setSheet] = useState<'none' | 'sleep' | 'queue'>('none');
+  /** The ayah whose actions are open, from a long-press in the text panel. */
+  const [selected, setSelected] = useState<VerseContent | null>(null);
+  const userDb = useUserDb();
+  const { translations } = useReadingSettings();
+  const bookmarks = useBookmarkedVerses(
+    useMemo(() => (selected ? [selected.verse.id] : []), [selected])
+  );
 
   const current = playback?.current ?? null;
   const chapter = current ? getChapter(db, current.surah) : null;
@@ -101,22 +129,33 @@ export default function PlayerScreen() {
       />
       <ScrollView contentContainerStyle={styles.content}>
         {/*
-          The hero. §6.9 wants the reciter's image on the evergreen panel with
-          the lattice behind it — "unmistakably Tasbihfy, not a generic music
-          player". `Panel` is not used here because this one is square and
-          centred rather than a content card, and the lattice wants the `edges`
-          fade: the copy sits in the middle, so the pattern lives in the corners.
+          The hero, or the text panel in its place — §6.9's "toggle on the player
+          flips the artwork area", which is why this is one slot rather than two
+          stacked sections. The panel is given more height than the artwork: the
+          artwork is square because a square is what a mark wants, and five lines
+          of Arabic with a translation under them is not.
+
+          The artwork itself: §6.9 wants the reciter's image on the evergreen
+          panel with the lattice behind it — "unmistakably Tasbihfy, not a
+          generic music player". `Panel` is not used here because this one is
+          square and centred rather than a content card, and the lattice wants
+          the `edges` fade: the copy sits in the middle, so the pattern lives in
+          the corners.
         */}
-        <View style={[styles.hero, { backgroundColor: colors.neutral }]}>
-          <Lattice color={colors.neutralContent} fade="edges" />
-          <StarBadge size={132} fill={withAlpha(colors.neutralContent, 0.12)}>
-            <Text
-              variant="display"
-              style={{ color: colors.neutralContent, fontFamily: fontFamily.naskh }}>
-              {settings.reciter?.nameArabic?.slice(0, 1) ?? '۞'}
-            </Text>
-          </StarBadge>
-        </View>
+        {settings.textPanel ? (
+          <TextPanel height={TEXT_PANEL} onLongPressAyah={setSelected} />
+        ) : (
+          <View style={[styles.hero, { backgroundColor: colors.neutral }]}>
+            <Lattice color={colors.neutralContent} fade="edges" />
+            <StarBadge size={132} fill={withAlpha(colors.neutralContent, 0.12)}>
+              <Text
+                variant="display"
+                style={{ color: colors.neutralContent, fontFamily: fontFamily.naskh }}>
+                {settings.reciter?.nameArabic?.slice(0, 1) ?? '۞'}
+              </Text>
+            </StarBadge>
+          </View>
+        )}
 
         <View style={styles.titles}>
           {chapter ? (
@@ -187,6 +226,19 @@ export default function PlayerScreen() {
             onPress={() => settings.setRepeat(nextRepeat(settings.repeat))}
           />
           <Chip
+            label="Queue"
+            text={playback.queueSurahs.length > 1 ? `Queue · ${playback.queueSurahs.length}` : 'Queue'}
+            active={playback.queueSurahs.length > 1}
+            onPress={() => setSheet('queue')}
+          />
+          <Chip
+            label={settings.textPanel ? 'Show the artwork' : 'Show the text'}
+            text={settings.textPanel ? 'Artwork' : 'Text'}
+            active={settings.textPanel}
+            onPress={() => settings.setTextPanel(!settings.textPanel)}
+          />
+          <SleepTimerChip onPress={() => setSheet('sleep')} />
+          <Chip
             label="Stop playback"
             text="Stop"
             active={false}
@@ -215,6 +267,30 @@ export default function PlayerScreen() {
 
         <ModeNote mode={mode} />
       </ScrollView>
+
+      <SleepTimerSheet open={sheet === 'sleep'} onClose={() => setSheet('none')} />
+      <QueueSheet open={sheet === 'queue'} onClose={() => setSheet('none')} />
+
+      {/*
+        §6.9's last bullet — "ayah long-press in the text panel: bookmark, share
+        card, open in reader". It is the reader's own sheet rather than a second
+        one: the actions are the same actions, and §6.4 already argued them out.
+        "Play from here" restarts the surah at that ayah, which is the only
+        reading of it that works in both modes.
+      */}
+      <VerseActions
+        content={selected}
+        translations={translations}
+        bookmarked={selected ? bookmarks.has(selected.verse.id) : false}
+        onClose={() => setSelected(null)}
+        onPlay={() => {
+          if (selected) playback.playSurah(selected.verse.surah, selected.verse.ayah);
+          setSelected(null);
+        }}
+        onToggleBookmark={() => {
+          if (selected) toggleBookmark(userDb, selected.verse);
+        }}
+      />
     </ScreenRoot>
   );
 }
@@ -233,14 +309,6 @@ function ModeNote({ mode }: { mode: PlaybackMode }) {
       This reciter is bundled ayah by ayah, so playback moves an ayah at a time.
     </Text>
   );
-}
-
-function repeatLabel(mode: RepeatMode): string {
-  return mode === 'off' ? 'Repeat' : mode === 'verse' ? 'Ayah ↻' : 'Surah ↻';
-}
-
-function nextRepeat(mode: RepeatMode): RepeatMode {
-  return mode === 'off' ? 'verse' : mode === 'verse' ? 'surah' : 'off';
 }
 
 function Control({
@@ -276,38 +344,9 @@ function Control({
   );
 }
 
-function Chip({
-  label,
-  text,
-  active,
-  onPress,
-}: {
-  label: string;
-  text: string;
-  active: boolean;
-  onPress: () => void;
-}) {
-  const colors = useColors();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.chip,
-        {
-          borderColor: withAlpha(colors.baseContent, active ? 0.8 : 0.25),
-          backgroundColor: pressed ? withAlpha(colors.baseContent, 0.08) : 'transparent',
-        },
-      ]}>
-      <Text variant="caption" style={{ color: withAlpha(colors.baseContent, active ? 1 : 0.7) }}>
-        {text}
-      </Text>
-    </Pressable>
-  );
-}
-
 const HERO = 240;
+/** Taller than the artwork, because five lines of Arabic are not a square. */
+const TEXT_PANEL = 340;
 
 const styles = StyleSheet.create({
   content: {
@@ -352,13 +391,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexWrap: 'wrap',
     gap: spacing.sm,
-  },
-  chip: {
-    minHeight: MIN_TOUCH_TARGET,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
   },
   readerLink: { alignItems: 'center', minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },

@@ -2,7 +2,12 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/components/ui/text';
 import { usePlayback } from '@/audio/player';
-import { PLAYBACK_SPEEDS, useAudioSettings, type RepeatMode } from '@/audio/preferences';
+import {
+  PLAYBACK_SPEEDS,
+  nextRepeat,
+  repeatLabel,
+  useAudioSettings,
+} from '@/audio/preferences';
 import { withAlpha } from '@/theme/color-utils';
 import { useColors } from '@/theme/theme-provider';
 import { MIN_TOUCH_TARGET, radii, spacing } from '@/theme/tokens';
@@ -95,14 +100,6 @@ export function ReaderAudioBar() {
       </View>
     </View>
   );
-}
-
-function repeatLabel(mode: RepeatMode): string {
-  return mode === 'off' ? 'Repeat' : mode === 'verse' ? 'Ayah ↻' : 'Surah ↻';
-}
-
-function nextRepeat(mode: RepeatMode): RepeatMode {
-  return mode === 'off' ? 'verse' : mode === 'verse' ? 'surah' : 'off';
 }
 
 function Control({

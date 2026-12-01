@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
+import { usePlayback } from '@/audio/player';
 import { Text } from '@/components/ui/text';
 import { withAlpha } from '@/theme/color-utils';
 import { useColors } from '@/theme/theme-provider';
@@ -10,10 +11,17 @@ import { useUserDb } from '@/user/db';
 import { useCollections } from '@/user/hooks';
 
 /**
- * The "add to playlist" sheet (spec §6.9), opened by a long-press on a surah in
- * Listen.
+ * What a long-press on a surah in Listen offers (spec §6.9).
  *
  * The decisions behind it:
+ *
+ * - **"Add to queue" is here, not in the queue sheet.** §6.9 asks the queue
+ *   sheet for "upcoming surahs, reorder, add/remove", but *picking* a surah to
+ *   add means the 114-row track list — which is the screen this sheet is
+ *   already open over. So the queue sheet removes and reorders, and adding is a
+ *   long-press where the surah is. It appends without interrupting what is
+ *   playing, which is what makes it worth having rather than a second play
+ *   button.
  *
  * - **Only the user's own playlists are targets.** The shipped collections —
  *   Al-Kahf, Juz 'Amma, the Friday and night sets — carry a `presetKey` and are
@@ -57,6 +65,7 @@ export function AddToPlaylistSheet({
   const colors = useColors();
   const db = useUserDb();
   const collections = useCollections();
+  const playback = usePlayback();
 
   const playlists = useMemo(
     () => collections.filter((collection) => collection.presetKey === null),
@@ -107,13 +116,25 @@ export function AddToPlaylistSheet({
         </View>
 
         <View style={styles.header}>
-          <Text variant="bodyStrong">Add {surahName} to a playlist</Text>
+          <Text variant="bodyStrong">{surahName}</Text>
           <Text variant="caption" style={styles.muted}>
             The whole surah — all {ayahCount} ayahs
           </Text>
         </View>
 
         <ScrollView contentContainerStyle={styles.rows}>
+          {playback?.current ? (
+            <Row
+              label="＋  Add to the queue"
+              hint="Plays after what is queued now"
+              accessibilityLabel={`Add ${surahName} to the end of the playback queue`}
+              onPress={() => {
+                playback.addToQueue(surah);
+                onClose();
+              }}
+            />
+          ) : null}
+
           <Row
             label="＋  New playlist"
             hint={`Creates “Playlist ${playlists.length + 1}” with ${surahName} in it`}
